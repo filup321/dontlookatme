@@ -131,7 +131,8 @@ const SPEEDING = 90;            // above this the cop warnings start
 const WARN_YD = 200;            // yards between each warning stage (radar, then police ahead)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
 const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
-const FAST_SPEED = 120;         // speeding cars from behind
+const FAST_SPEED = 135;         // speeding cars from behind
+const FAST_SPAWN_YD = 200;      // yards behind the player where speeders appear (warning bubble starts here)
 const FAST_LANE_CD = 1.5;       // seconds a speeder waits after changing lanes before it can change again
 const ACC_MILES = 2;            // after this many miles the speeders start causing accidents
 const ACC_AHEAD = 250;          // yards past the top of the screen where the accident appears
@@ -139,7 +140,8 @@ const ACC_SLOW = 30;            // mph that traffic in the accident lane slows t
 const TOP_YD = PLAYER_Y / PX;   // yards from the player to the top edge of the screen
 const POLICE_X = 372;
 const CITY_MILES = 383;
-const LANE_SPEEDS = [[70, 85], [60, 70], [50, 60]];   // mph for cars by lane: left (fast), middle, right (slow)
+const LANE_SPEEDS = [[90, 100], [65, 70], [40, 50]];  // mph for cars by lane: left (fast), middle, right (slow)
+const SEMI_SPEED = [40, 60];    // mph for semis (any lane)
 const MIN_SPAWN_GAP = 40;       // yards of clear road needed to spawn behind/ahead of another vehicle in the lane
 const NEAR_WIN = [-25, 70], NEAR_MAX = 1;      // max vehicles per lane around the screen
 const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the wider area
@@ -371,12 +373,13 @@ function leader(v, lane, skipPlayer) {
   }
   return best ? { o: best, gap: bg } : null;
 }
-function clearLane(v, lane, ahead = 14, behind = 10) {
+// closeMult: extra yards of room needed ahead per mph we're faster than the car in front
+function clearLane(v, lane, ahead = 14, behind = 10, closeMult = 1.2) {
   const c = { lane, laneTarget: lane };
   for (const o of others(v)) {
     if (!overlapLane(c, o)) continue;
     const d = o.pos - v.pos, half = (o.len + v.len) / 2;
-    if (d >= 0) { if (d - half < ahead + Math.max(0, v.speed - o.speed) * 1.2) return false; }
+    if (d >= 0) { if (d - half < ahead + Math.max(0, v.speed - o.speed) * closeMult) return false; }
     else if (-d - half < behind + Math.max(0, o.speed - v.speed) * (o.type === 'fast' ? 2.2 : 1.4)) return false;
   }
   return true;
@@ -399,11 +402,11 @@ function spawn(type, forceRel) {
   if (fast)      lane = Math.random() < 0.55 ? Math.round(P.laneTarget) : Math.floor(rnd(0, 3));
   else if (semi) lane = Math.random() < 0.86 ? 2 : 1;
   else           lane = pick([0, 0, 0, 1, 1, 1, 2]);
-  // Speed depends on the lane: left = fast lane, right = slow lane. Semis always 50-60.
+  // Speed depends on the lane: left = fast lane, right = slow lane. Semis always SEMI_SPEED.
   const band = LANE_SPEEDS[lane];
-  const desired = fast ? FAST_SPEED : semi ? rnd(50, 60) : rnd(band[0], band[1]);
+  const desired = fast ? FAST_SPEED : semi ? rnd(SEMI_SPEED[0], SEMI_SPEED[1]) : rnd(band[0], band[1]);
   let rel;
-  if (fast) rel = -rnd(500, 520);
+  if (fast) rel = -rnd(FAST_SPAWN_YD, FAST_SPAWN_YD + 20);
   else if (forceRel != null) rel = forceRel;
   else rel = desired > P.speed + 3 ? -rnd(38, 60) : rnd(90, 150);   // faster traffic comes up from behind
   const pos = P.pos + rel;
@@ -477,23 +480,35 @@ function updFast(v, dt) {
     const pGap = P.pos - v.pos - (P.len + v.len) / 2;
     const chasing = overlapLane({ lane, laneTarget: lane }, P) && pGap > -2 && pGap < L.gap;
     const isAcc = L.o.type === 'accident';
-    const look = isAcc ? 160 : v.speed > 100 ? 80 : 45;
+    const look = isAcc ? 160 : v.speed > 100 ? 100 : 45;
+    // Below the bottom of the screen nobody can see it, so it never gets stuck: it hops lanes instantly,
+    // and if every lane is blocked it just slips through traffic until it reaches the screen.
+    const offscreen = sy(v) > H + 50;
     if (!chasing && L.gap < look && L.o.speed < v.speed) {
       let moved = false;
-      if (v.cd <= 0 && Math.abs(v.lane - v.laneTarget) < 0.02 && (!isAcc || L.gap < 90)) {
+      const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
+      if (offscreen && !isAcc) {
+        const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
+        const opts = [0, 1, 2].filter(l => l !== lane && clearLane(v, l, 12, 8, 0))
+          .map(l => ({ l, g: openRoad(l) })).filter(o => o.g > L.gap + 10)
+          .sort((a, b) => ((a.l === pl) - (b.l === pl)) || (b.g - a.g));
+        if (opts.length) { v.fromLane = lane; v.laneTarget = v.lane = opts[0].l; v.x = laneX(v.lane); v.cd = FAST_LANE_CD; }
+        moved = true;                                                        // never slow down off-screen
+      } else if (v.cd <= 0 && settled && (!isAcc || L.gap < 90)) {
         const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
         const opts = [lane - 1, lane + 1]
-          .filter(l => l >= 0 && l <= 2 && !accBlocks(v, l) && clearLane(v, l, 10, 5))
+          .filter(l => l >= 0 && l <= 2 && !accBlocks(v, l) && clearLane(v, l, 10, 5, 0.4))
           .map(l => ({ l, g: openRoad(l) }))
-          .filter(o => o.g > L.gap + 10 && (o.l !== v.fromLane || o.g > 150))  // only move if more open; don't go back unless wide open
+          .filter(o => o.g > L.gap + 10 && (o.l !== v.fromLane || v.cd < -1.5 || o.g > 150))  // only move if more open; no going back within 3 s unless wide open
           .sort((a, b) => ((a.l === pl) - (b.l === pl)) || (b.g - a.g));      // rather not cut in front of the player, then most open
         if (opts.length) { v.fromLane = lane; v.laneTarget = opts[0].l; v.cd = FAST_LANE_CD; moved = true; }
       }
+      // Stay flat out and brake as late as possible (hard braking) rather than easing off early
       if (!moved) tgt = isAcc ? Math.min(tgt, stopSpeed(L.gap - 8))
-                              : Math.min(tgt, L.o.speed + Math.max(0, L.gap - 10) * 0.8);
+                              : Math.min(tgt, L.o.speed + stopSpeed(L.gap - 8));
     }
   }
-  v.speed += clamp(tgt - v.speed, -30 * dt, 10 * dt);
+  v.speed += clamp(tgt - v.speed, -30 * dt, 15 * dt);
 }
 
 // Two burnt, crumpled cars

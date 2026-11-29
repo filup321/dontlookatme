@@ -433,10 +433,12 @@ const accBlocks = (v, lane) => { const g = accGap(v, lane); return g != null && 
 // Fastest speed (mph) that can still stop before a stationary obstacle `d` yards away at ~25 mph/s braking
 const stopSpeed = d => Math.sqrt(Math.max(0, d) * 2 * 25 / MPH);
 
+// Regular cars and semis ignore the player when choosing speed: they never brake for you (or pass you),
+// so pulling in front of faster traffic gets you rear-ended. They still slow for other cars and wrecks.
 function updNPC(v, dt) {
   v.cd -= dt;
   const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
-  let L = leader(v, v.laneTarget), L2 = leader(v, Math.round(v.lane));
+  let L = leader(v, v.laneTarget, true), L2 = leader(v, Math.round(v.lane), true);
   if (L2 && (!L || L2.gap < L.gap)) L = L2;
   let tgt = v.desired;
   if (L && L.gap < 40) tgt = Math.min(tgt, L.o.speed + (L.gap - 14) * 0.8);

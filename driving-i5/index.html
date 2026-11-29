@@ -88,6 +88,7 @@
       <li><b>TAP</b> COFFEE = wake up</li>
       <li><b>DON'T</b> rear-end anything</li>
       <li><b>MOVE OVER</b> for speeders</li>
+      <li><b>AVOID</b> accidents ahead</li>
       <li><b>90+ MPH</b> = cops</li>
     </ul>
     <button id="startBtn" class="btn">START</button>
@@ -127,9 +128,15 @@ const PLAYER_Y = 540;           // where the player's car sits on screen
 const MPH = 1760 / 3600;        // yards per second per 1 mph
 const TOP_SPEED = 100;
 const SPEEDING = 90;            // above this the cop warnings start
-const WARN_YD = 500;            // yards between each warning stage
+const WARN_YD = 200;            // yards between each warning stage (radar, then police ahead)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
-const FAST_SPEED = 95;
+const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
+const FAST_SPEED = 120;         // speeding cars from behind
+const FAST_LANE_CD = 1.5;       // seconds a speeder waits after changing lanes before it can change again
+const ACC_MILES = 2;            // after this many miles the speeders start causing accidents
+const ACC_AHEAD = 250;          // yards past the top of the screen where the accident appears
+const ACC_SLOW = 30;            // mph that traffic in the accident lane slows to before moving over
+const TOP_YD = PLAYER_Y / PX;   // yards from the player to the top edge of the screen
 const POLICE_X = 372;
 const CITY_MILES = 383;
 const LANE_SPEEDS = [[70, 85], [60, 70], [50, 60]];   // mph for cars by lane: left (fast), middle, right (slow)
@@ -139,7 +146,7 @@ const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the w
 const COAST_DECEL = 7;          // mph/sec lost when you let off the gas
 const BRAKE_MULT = 2.5;         // braking slows you 2.5x faster than coasting
 
-/* Game balance (traffic per minute, sleep drain %/sec, coffee boost %, drowsy input lag in sec) */
+/* Game balance (traffic per minute, starting sleep drain %/sec (+DRAIN_PER_MILE each mile), coffee boost %, drowsy input lag in sec) */
 const cfg = { semi: 7, car: 12, fast: 2.5, drain: 1.2, coffee: 35, delay: 0.30 };
 
 const $ = id => document.getElementById(id);
@@ -262,7 +269,7 @@ sg.imageSmoothingEnabled = false;
 let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
 let P, vehicles, sleep, miles, coffeeCd, speedStage, stageYd, police, toastMsg, toastT;
-let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters;
+let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
 
 function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:60, w:34, len:8, type:'player' }; }
@@ -271,7 +278,7 @@ function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
   speedStage = 0; stageYd = 0; police = null; toastMsg = ''; toastT = 0;
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false };
-  acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = [];
+  acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
   for (let i = 0; i < 6; i++) spawn(i < 2 ? 'semi' : 'car', rnd(30, 150));
 }
 resetGame();
@@ -407,11 +414,21 @@ function spawn(type, forceRel) {
   // Anti-gridlock: don't let any one lane fill up (rolling cap, so jams stay short)
   if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= NEAR_MAX || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= WIDE_MAX)) return false;
   const v = { type, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
-    x: laneX(lane), cd: semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
+    x: laneX(lane), cd: fast ? 0 : semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
     spr: fast ? spr.fast : semi ? pick(spr.semis) : pick(spr.cars) };
   vehicles.push(v);
   return true;
 }
+
+// Yards from v to the accident if it is ahead of (or alongside) v in this lane, else null
+function accGap(v, lane) {
+  if (!accident || Math.abs(accident.lane - lane) > 0.5) return null;
+  const g = accident.pos - v.pos - (accident.len + v.len) / 2;
+  return g > -(accident.len + v.len) ? g : null;
+}
+const accBlocks = (v, lane) => { const g = accGap(v, lane); return g != null && g < 220; };
+// Fastest speed (mph) that can still stop before a stationary obstacle `d` yards away at ~25 mph/s braking
+const stopSpeed = d => Math.sqrt(Math.max(0, d) * 2 * 25 / MPH);
 
 function updNPC(v, dt) {
   v.cd -= dt;
@@ -420,27 +437,94 @@ function updNPC(v, dt) {
   if (L2 && (!L || L2.gap < L.gap)) L = L2;
   let tgt = v.desired;
   if (L && L.gap < 40) tgt = Math.min(tgt, L.o.speed + (L.gap - 14) * 0.8);
+
+  // Accident in my lane: slow way down, then move over one lane
+  const cur = Math.round(v.laneTarget), ag = accGap(v, cur);
+  if (ag != null && ag < 140) {
+    tgt = Math.min(tgt, ACC_SLOW, stopSpeed(ag - 10));
+    if (settled && (v.speed < ACC_SLOW + 2 || ag < 45)) {
+      v.dodgeSide = v.dodgeSide || (Math.random() < 0.5 ? -1 : 1);
+      const minL = v.type === 'semi' ? 1 : 0;
+      const opts = [cur + v.dodgeSide, cur - v.dodgeSide].filter(l => l >= minL && l <= 2);
+      for (const l2 of opts) if (clearLane(v, l2, 8, 8)) { v.laneTarget = l2; v.cd = 3; break; }
+    }
+    v.speed += clamp(tgt - v.speed, -20 * dt, 3 * dt);
+    return;
+  }
+
   if (settled && v.cd <= 0) {
     if (L && L.gap < 32 && L.o.speed < v.desired - 1.5) {                // blocked: pass on the left
       const t2 = v.laneTarget - 1;
-      if (t2 >= (v.type === 'semi' ? 1 : 0) && clearLane(v, t2)) { v.laneTarget = t2; v.cd = 2.5; }
+      if (t2 >= (v.type === 'semi' ? 1 : 0) && !accBlocks(v, t2) && clearLane(v, t2)) { v.laneTarget = t2; v.cd = 2.5; }
     } else if (v.laneTarget !== v.home) {                                  // drift back toward home lane
       const t2 = v.laneTarget + Math.sign(v.home - v.laneTarget), Lt = leader(v, t2);
-      if (clearLane(v, t2, 22, 12) && (!Lt || Lt.gap > 35 || Lt.o.speed >= v.desired - 1)) { v.laneTarget = t2; v.cd = 2.5; }
+      if (!accBlocks(v, t2) && clearLane(v, t2, 22, 12) && (!Lt || Lt.gap > 35 || Lt.o.speed >= v.desired - 1)) { v.laneTarget = t2; v.cd = 2.5; }
     }
   }
   v.speed += clamp(tgt - v.speed, -20 * dt, 3 * dt);
 }
+
+// Speeders: dodge traffic and accidents, but never the player. If you're in their lane, they hit you.
+// They pick the adjacent lane with the most open road and then hold it for FAST_LANE_CD seconds (no weaving).
 function updFast(v, dt) {
-  const L = leader(v, Math.round(v.laneTarget), true);
+  v.desired = FAST_SPEED;
+  v.cd -= dt;
+  const lane = Math.round(v.laneTarget), pl = Math.round(P.laneTarget);
+  const L = leader(v, lane, true);
   let tgt = v.desired;
-  if (L && L.gap < 45 && L.o.speed < v.speed) {
-    const prefer = [v.laneTarget - 1, v.laneTarget + 1].filter(x => x >= 0 && x <= 2).sort(a => a === Math.round(P.laneTarget) ? 1 : -1);
-    let moved = false;
-    if (Math.abs(v.lane - v.laneTarget) < 0.02) for (const l2 of prefer) if (clearLane(v, l2, 10, 5)) { v.laneTarget = l2; moved = true; break; }
-    if (!moved) tgt = Math.max(L.o.speed, 40);
+  if (L) {
+    // Player sits between us and that vehicle in this lane? Then keep charging.
+    const pGap = P.pos - v.pos - (P.len + v.len) / 2;
+    const chasing = overlapLane({ lane, laneTarget: lane }, P) && pGap > -2 && pGap < L.gap;
+    const isAcc = L.o.type === 'accident';
+    const look = isAcc ? 160 : v.speed > 100 ? 80 : 45;
+    if (!chasing && L.gap < look && L.o.speed < v.speed) {
+      let moved = false;
+      if (v.cd <= 0 && Math.abs(v.lane - v.laneTarget) < 0.02 && (!isAcc || L.gap < 90)) {
+        const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
+        const opts = [lane - 1, lane + 1]
+          .filter(l => l >= 0 && l <= 2 && !accBlocks(v, l) && clearLane(v, l, 10, 5))
+          .map(l => ({ l, g: openRoad(l) }))
+          .filter(o => o.g > L.gap + 10 && (o.l !== v.fromLane || o.g > 150))  // only move if more open; don't go back unless wide open
+          .sort((a, b) => ((a.l === pl) - (b.l === pl)) || (b.g - a.g));      // rather not cut in front of the player, then most open
+        if (opts.length) { v.fromLane = lane; v.laneTarget = opts[0].l; v.cd = FAST_LANE_CD; moved = true; }
+      }
+      if (!moved) tgt = isAcc ? Math.min(tgt, stopSpeed(L.gap - 8))
+                              : Math.min(tgt, L.o.speed + Math.max(0, L.gap - 10) * 0.8);
+    }
   }
   v.speed += clamp(tgt - v.speed, -30 * dt, 10 * dt);
+}
+
+// Two burnt, crumpled cars
+function wreckSprite(src, burn) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d');
+  g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = `rgba(25,18,12,${burn})`; g.fillRect(0, 0, c.width, c.height);
+  const gr = g.createLinearGradient(0, 0, 0, 16 * S); gr.addColorStop(0, 'rgba(10,8,6,.9)'); gr.addColorStop(1, 'rgba(10,8,6,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, c.width, 16 * S);
+  for (let i = 0; i < 46; i++) {                                         // crushed hood
+    g.fillStyle = pick(['#111', '#2a2a2a', '#4a4a4a', '#6b3a14', '#888']);
+    g.fillRect(Math.floor(rnd(2, 20)) * S, Math.floor(rnd(0, 1) * rnd(0, 1) * 15) * S, S * 2, S);
+  }
+  g.globalCompositeOperation = 'destination-out';                        // bent-in front corners
+  g.fillRect(0, 0, 6 * S, 3 * S); g.fillRect(17 * S, 0, 6 * S, 2 * S);
+  return c;
+}
+
+function makeAccident(fromCar) {
+  const lane = clamp(Math.round(fromCar.laneTarget), 0, 2);
+  const pos = P.pos + TOP_YD + ACC_AHEAD;
+  // clear anything already sitting on that spot (it's off-screen)
+  vehicles = vehicles.filter(o => o === fromCar || o.type === 'police' || Math.abs(o.laneTarget - lane) > 0.6 || Math.abs(o.pos - pos) > 25);
+  const debris = [];
+  for (let i = 0; i < 26; i++) debris.push({ x: rnd(-42, 42), y: rnd(-70, 70), s: pick([2, 2, 4]),
+    c: pick(['#cfe3ee', '#9fb6c4', '#e8f4fa', '#222', '#555', '#888']) });
+  accident = { type: 'accident', lane, laneTarget: lane, home: lane, pos, speed: 0, desired: 0, len: 15, w: 80,
+    x: laneX(lane), tilt: 0, a: wreckSprite(spr.fast, 0.3), b: wreckSprite(spr.cars[pick([0, 1, 2, 4, 5])], 0.12), debris, seed: Math.random() * 10 };
+  vehicles.push(accident);
 }
 
 /* ================================================================
@@ -502,7 +586,7 @@ function update(dt) {
   while (queue.length && queue[0].at <= t) queue.shift().fn();
   const dz = drowsy(), dm = dz ? 0.75 : 1;
 
-  sleep -= cfg.drain * dt;
+  sleep -= (cfg.drain + DRAIN_PER_MILE * Math.floor(miles)) * dt;
   if (sleep <= 0) { sleep = 0; return end('You fell asleep at the wheel.'); }
   coffeeCd = Math.max(0, coffeeCd - dt);
 
@@ -533,8 +617,8 @@ function update(dt) {
 
   // vehicles
   for (const v of vehicles) {
-    if (v.type === 'fast') updFast(v, dt); else if (v.type !== 'police') updNPC(v, dt);
-    if (v.type !== 'police') {
+    if (v.type === 'fast') updFast(v, dt); else if (v.type !== 'police' && v.type !== 'accident') updNPC(v, dt);
+    if (v.type !== 'police' && v.type !== 'accident') {
       const b = v.lane;
       v.lane += clamp(v.laneTarget - v.lane, -dt / 1.1, dt / 1.1);
       v.tilt = clamp((v.lane - b) / dt * 0.06, -0.12, 0.12);
@@ -542,13 +626,24 @@ function update(dt) {
     }
     v.pos += v.speed * MPH * dt;
   }
-  vehicles = vehicles.filter(v => { const r = v.pos - P.pos; return v.type === 'police' ? true : v.type === 'fast' ? r < 260 : (r < 230 && r > -110); });
+  // After ACC_MILES, a speeder crashes the moment it leaves the top of the screen, ACC_AHEAD yards further up the road
+  if (miles >= ACC_MILES) {
+    for (const v of vehicles) {
+      if (v.type !== 'fast' || v.crashed || sy(v) >= -60) continue;
+      v.crashed = true;
+      if (accident) continue;                                       // one wreck at a time: this one just drives off
+      makeAccident(v); vehicles = vehicles.filter(o => o !== v); break;
+    }
+  }
+  vehicles = vehicles.filter(v => { const r = v.pos - P.pos; return v.type === 'police' ? true : v.type === 'fast' ? r < 260 : v.type === 'accident' ? r > -110 : (r < 230 && r > -110); });
+  if (accident && !vehicles.includes(accident)) accident = null;
 
   // collisions
   for (const v of vehicles) {
     if (v.type === 'police') continue;
     const dx = Math.abs(v.x - P.x), dy = Math.abs(v.pos - P.pos) * PX;
     if (dx < (v.w + P.w) / 2 * 0.86 && dy < (v.len + P.len) / 2 * PX * 0.92) {
+      if (v.type === 'accident') return end('You plowed into the accident.');
       const sameLane = Math.abs(v.lane - P.lane) < 0.45;
       const name = v.type === 'semi' ? 'a semi truck' : 'a car';
       if (!sameLane) return end('You sideswiped ' + name + '.');
@@ -619,13 +714,62 @@ function drawVehicle(v, isPlayer) {
   sg.restore();
 }
 
+function drawAccident(v) {
+  const y = sy(v);
+  if (y < -260 || y > H + 180) return;
+  sg.save(); sg.translate(v.x, y);
+  // scorch mark, oil and glass on the road
+  sg.fillStyle = 'rgba(15,12,10,.38)'; sg.beginPath(); sg.ellipse(0, 4, 40, 66, 0, 0, 7); sg.fill();
+  sg.fillStyle = 'rgba(15,12,10,.3)'; sg.beginPath(); sg.ellipse(-8, 30, 22, 18, 0.4, 0, 7); sg.fill();
+  for (const d of v.debris) { sg.fillStyle = d.c; sg.fillRect(Math.round(d.x), Math.round(d.y), d.s, d.s); }
+  // the two cars, noses smashed together
+  const car = (img, cx, cy, rot) => { sg.save(); sg.translate(cx, cy); sg.rotate(rot);
+    sg.fillStyle = 'rgba(0,0,0,.25)'; sg.fillRect(-img.width / 2 + 3, -img.height / 2 + 4, img.width - 2, img.height);
+    sg.drawImage(img, -img.width / 2, -img.height / 2); sg.restore(); };
+  car(v.b, -4, -40, Math.PI - 0.3);
+  car(v.a, -6, 28, 0.5);
+  // fire glow
+  const fl = Math.sin(t * 17 + v.seed) * 0.5 + 0.5;
+  const gl = sg.createRadialGradient(0, 0, 4, 0, 0, 60);
+  gl.addColorStop(0, `rgba(255,170,40,${0.45 + fl * 0.2})`); gl.addColorStop(1, 'rgba(255,90,0,0)');
+  sg.fillStyle = gl; sg.beginPath(); sg.arc(0, 0, 60, 0, 7); sg.fill();
+  // flames (chunky pixels, flickering)
+  const flames = (fx, fy, n, hMax) => {
+    for (let i = 0; i < n; i++) {
+      const x = fx + (i - n / 2) * 5, h = Math.round((0.45 + 0.55 * Math.abs(Math.sin(t * 9 + i * 1.7 + v.seed))) * hMax / 2) * 2;
+      sg.fillStyle = '#c4220c'; sg.fillRect(x, fy - h, 6, h);
+      sg.fillStyle = '#ff7a12'; sg.fillRect(x + 1, fy - h * 0.8, 4, h * 0.8);
+      sg.fillStyle = '#ffd84a'; sg.fillRect(x + 2, fy - h * 0.45, 2, h * 0.45);
+    }
+  };
+  flames(9, 2, 7, 30);
+  flames(-2, 22, 3, 16);
+  // smoke drifting up the road
+  for (let i = 0; i < 12; i++) {
+    const ph = (t * 0.45 + i / 12 + v.seed) % 1;
+    const px = 8 + Math.sin(i * 2.3 + t * 0.8) * 7 + ph * 18, py = -10 - ph * 150, r = 7 + ph * 22;
+    sg.fillStyle = `rgba(${30 + ph * 60 | 0},${30 + ph * 60 | 0},${34 + ph * 60 | 0},${0.75 * (1 - ph)})`;
+    sg.beginPath(); sg.arc(px, py, r, 0, 7); sg.fill();
+  }
+  sg.restore();
+}
+
+function warnSign(g, x, y, s, hot) {          // little "accident ahead" road sign
+  g.save(); g.translate(x, y);
+  g.fillStyle = '#000'; g.beginPath(); g.moveTo(0, -s); g.lineTo(s * 1.05, s * 0.75); g.lineTo(-s * 1.05, s * 0.75); g.closePath(); g.fill();
+  g.fillStyle = hot ? '#ffe14a' : '#ff9d1a'; g.beginPath(); g.moveTo(0, -s + 4); g.lineTo(s - 1, s * 0.75 - 3); g.lineTo(-s + 1, s * 0.75 - 3); g.closePath(); g.fill();
+  g.fillStyle = '#000'; g.fillRect(-7, 2, 5, 6); g.fillRect(2, 2, 5, 6); g.fillRect(-2, 3, 4, 4);   // two cars nose to nose
+  g.fillStyle = '#d4210f'; g.fillRect(-2, -5, 4, 6); g.fillStyle = '#ffd84a'; g.fillRect(-1, -3, 2, 3); // flame
+  g.restore();
+}
+
 function renderScene() {
   sg.save();
   if (shake > 0) sg.translate(rnd(-5, 5) * shake * 2, rnd(-5, 5) * shake * 2);
   const off = (P.pos * PX) % TILE_H;
   for (let y = off - TILE_H; y < H + 10; y += TILE_H) sg.drawImage(roadTile, 0, Math.round(y));
   const list = vehicles.slice().sort((a, b) => a.pos - b.pos);
-  for (const v of list) drawVehicle(v, false);
+  for (const v of list) if (v.type === 'accident') drawAccident(v); else drawVehicle(v, false);
   drawVehicle(P, true);
   sg.restore();
 }
@@ -701,6 +845,21 @@ function renderHUD() {
     txt(hg, speedStage === 2 ? 'SLOW DOWN, POLICE AHEAD' : l1, 190, wy + 24, speedStage === 2 ? 13 : 20, fl ? '#fff' : '#000', 'center', fl ? '#000' : 'rgba(0,0,0,0)');
     if (l2) txt(hg, l2, 190, wy + (speedStage === 2 ? 50 : 42), 9, fl ? '#fff' : '#000', 'center', fl ? '#000' : 'rgba(0,0,0,0)');
     wy += speedStage > 1 ? 76 : 64;
+  }
+
+  // accident ahead banner
+  if (accident) {
+    const rel = accident.pos - P.pos, ln = accident.lane;
+    if (rel > -4) {
+      const inLane = Math.round(P.laneTarget) === ln, h = inLane ? 70 : 50;
+      hg.fillStyle = 'rgba(214,92,8,.94)'; rrect(hg, 24, wy, 316, h, 6); hg.fill();
+      hg.lineWidth = 3; hg.strokeStyle = '#000'; hg.stroke();
+      warnSign(hg, 52, wy + 25, 19, inLane && fl);
+      txt(hg, 'ACCIDENT AHEAD', 200, wy + 22, 12, '#fff', 'center');
+      txt(hg, LANE_NAMES[ln] + ' LANE  ' + Math.max(0, dist10(rel)) + ' YD', 200, wy + 40, 8, '#fff', 'center');
+      if (inLane) txt(hg, ln === 0 ? 'MOVE RIGHT!' : ln === 2 ? 'MOVE LEFT!' : 'MOVE LEFT OR RIGHT!', 200, wy + 61, 11, fl ? '#fff' : '#ffe14a', 'center');
+      wy += h + 12;
+    }
   }
 
   // fast cars: banner + speech bubbles
@@ -780,7 +939,7 @@ $('menuBtn').onclick = showMenu;
 
 requestAnimationFrame(frame);
 
-window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, speedStage, stageYd }; }, set sleep(v) { sleep = v; }, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, set stage(v){ speedStage=v; } };
+window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, speedStage, stageYd, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, set stage(v){ speedStage=v; } };
 })();
 </script>
 </body>

@@ -145,6 +145,12 @@ const SEMI_SPEED = [40, 60];    // mph for semis (any lane)
 const MIN_SPAWN_GAP = 40;       // yards of clear road needed to spawn behind/ahead of another vehicle in the lane
 const NEAR_WIN = [-25, 70], NEAR_MAX = 1;      // max vehicles per lane around the screen
 const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the wider area
+const NIGHT_WIDE_MAX = 5;                      // night allows denser lanes so the extra semis fit
+// Dusk (miles 8-10) and night (10-15): looks fade in over FADE_MI miles before each change
+const DUSK_START = 8, NIGHT_START = 10, NIGHT_END = 15, FADE_MI = 0.2;
+const DUSK_DRAIN_MULT = 1.25;   // dusk: energy drains 25% faster
+const NIGHT_DRAIN_MULT = 1.5;   // night: energy drains 50% faster
+const NIGHT_COFFEE = 25;        // night: coffee refills this much instead of cfg.coffee
 const COAST_DECEL = 7;          // mph/sec lost when you let off the gas
 const BRAKE_MULT = 2.5;         // braking slows you 2.5x faster than coasting
 
@@ -157,6 +163,16 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const laneX = i => ROAD_L + LANE_W * (i + 0.5);
 const LANE_NAMES = ['LEFT', 'MIDDLE', 'RIGHT'];
+const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+// Rules phase from miles driven: 'day' | 'dusk' | 'night'
+function phaseAt(m) { return m >= DUSK_START && m < NIGHT_START ? 'dusk' : m >= NIGHT_START && m < NIGHT_END ? 'night' : 'day'; }
+// How much of each look to draw (0-1). Fades start FADE_MI miles before each change.
+function lightAt(m) {
+  const toDusk = smooth((m - (DUSK_START - FADE_MI)) / FADE_MI);
+  const toNight = smooth((m - (NIGHT_START - FADE_MI)) / FADE_MI);
+  const toDay = smooth((m - (NIGHT_END - FADE_MI)) / FADE_MI);
+  return { dusk: toDusk * (1 - toNight), night: toNight * (1 - toDay) };
+}
 
 /* ================================================================
    PIXEL ART SPRITES  (drawn in code, 2px per art-pixel, facing UP, no logos)
@@ -272,6 +288,7 @@ let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
 let P, vehicles, sleep, miles, coffeeCd, speedStage, stageYd, police, toastMsg, toastT;
 let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
+let msgDusk, msgNight, bannerLines, bannerT;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
 
 function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:60, w:34, len:8, type:'player' }; }
@@ -281,6 +298,7 @@ function resetGame() {
   speedStage = 0; stageYd = 0; police = null; toastMsg = ''; toastT = 0;
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
+  msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0;
   for (let i = 0; i < 6; i++) spawn(i < 2 ? 'semi' : 'car', rnd(30, 150));
 }
 resetGame();
@@ -300,8 +318,9 @@ function refreshHold() { setHold(holdSrc.ptr || holdSrc.key); }
 function refreshBrake() { const v = holdSrc.brakeP || holdSrc.brakeK; cmd(() => { effBrake = v; }); }
 function drinkCoffee() {
   if (mode !== 'play' || coffeeCd > 0) return;
-  sleep = Math.min(100, sleep + cfg.coffee); coffeeCd = 1.5;
-  floaters.push({ txt:'+' + Math.round(cfg.coffee) + '%', t:0 });
+  const boost = phaseAt(miles) === 'night' ? NIGHT_COFFEE : cfg.coffee;
+  sleep = Math.min(100, sleep + boost); coffeeCd = 1.5;
+  floaters.push({ txt:'+' + Math.round(boost) + '%', t:0 });
 }
 
 let holdId = null, sx = 0, sy0 = 0, swipeSteps = 0, swipeDir = 0;
@@ -396,12 +415,12 @@ function laneCount(lane, lo, hi) {
 }
 
 function spawn(type, forceRel) {
-  const semi = type === 'semi', fast = type === 'fast';
+  const semi = type === 'semi', fast = type === 'fast', night = phaseAt(miles) === 'night';
   const len = semi ? 17.6 : 8;
   let lane;
   if (fast)      lane = Math.random() < 0.55 ? Math.round(P.laneTarget) : Math.floor(rnd(0, 3));
-  else if (semi) lane = Math.random() < 0.86 ? 2 : 1;
-  else           lane = pick([0, 0, 0, 1, 1, 1, 2]);
+  else if (semi) lane = Math.random() < (night ? 0.5 : 0.86) ? 2 : 1;
+  else           lane = night ? pick([0, 2]) : pick([0, 0, 0, 1, 1, 1, 2]);   // night: only fast or slow cars
   // Speed depends on the lane: left = fast lane, right = slow lane. Semis always SEMI_SPEED.
   const band = LANE_SPEEDS[lane];
   const desired = fast ? FAST_SPEED : semi ? rnd(SEMI_SPEED[0], SEMI_SPEED[1]) : rnd(band[0], band[1]);
@@ -415,7 +434,7 @@ function spawn(type, forceRel) {
     if (Math.abs(o.laneTarget - lane) < 0.7 && Math.abs(o.pos - pos) < (o.len + len) / 2 + (fast ? 25 : MIN_SPAWN_GAP)) return false;
   }
   // Anti-gridlock: don't let any one lane fill up (rolling cap, so jams stay short)
-  if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= NEAR_MAX || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= WIDE_MAX)) return false;
+  if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= NEAR_MAX || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= (night ? NIGHT_WIDE_MAX : WIDE_MAX))) return false;
   const v = { type, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
     x: laneX(lane), cd: fast ? 0 : semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
     spr: fast ? spr.fast : semi ? pick(spr.semis) : pick(spr.cars) };
@@ -548,6 +567,8 @@ function makeAccident(fromCar) {
    GAME LOOP
    ================================================================ */
 function toast(msg) { toastMsg = msg; toastT = 2.2; }
+const BANNER_SECS = 4;
+function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 
 function end(msg, busted) {
   if (mode !== 'play') return;
@@ -603,7 +624,10 @@ function update(dt) {
   while (queue.length && queue[0].at <= t) queue.shift().fn();
   const dz = drowsy(), dm = dz ? 0.75 : 1;
 
-  sleep -= (cfg.drain + DRAIN_PER_MILE * Math.floor(miles)) * dt;
+  const ph = phaseAt(miles), drainMult = ph === 'night' ? NIGHT_DRAIN_MULT : ph === 'dusk' ? DUSK_DRAIN_MULT : 1;
+  sleep -= (cfg.drain + DRAIN_PER_MILE * Math.floor(miles)) * drainMult * dt;
+  if (!msgDusk && miles >= DUSK_START - FADE_MI && miles < NIGHT_START - FADE_MI) { msgDusk = true; banner(['WATCH YOUR ENERGY LEVELS', 'AS THE NIGHT APPROACHES']); }
+  if (!msgNight && miles >= NIGHT_START - FADE_MI && miles < NIGHT_END) { msgNight = true; banner(['STAY ALERT: LOTS OF', 'TRUCKS AND SPEEDERS']); }
   if (sleep <= 0) { sleep = 0; return end('You fell asleep at the wheel.'); }
   coffeeCd = Math.max(0, coffeeCd - dt);
 
@@ -621,13 +645,14 @@ function update(dt) {
   miles += P.speed * dt / 3600;
 
   // spawning
-  acc.semi += cfg.semi / 60 * dt; acc.car += cfg.car / 60 * dt; acc.fast += cfg.fast / 60 * dt;
+  const nightMult = ph === 'night' ? 2 : 1, maxFast = ph === 'night' ? 3 : 2;   // night: 2x semis and speeders
+  acc.semi += cfg.semi * nightMult / 60 * dt; acc.car += cfg.car / 60 * dt; acc.fast += cfg.fast * nightMult / 60 * dt;
   for (const type of ['semi', 'car', 'fast']) {
     if (acc[type] >= 1) {
       if (type === 'fast') {
         const n = vehicles.filter(v => v.type === 'fast').length;
-        if (n < 2 && P.speed < 88 && spawn('fast')) acc.fast -= 1;
-        else if (n >= 2 || P.speed >= 88) acc.fast = Math.min(acc.fast, 1);
+        if (n < maxFast && P.speed < 88 && spawn('fast')) acc.fast -= 1;
+        else if (n >= maxFast || P.speed >= 88) acc.fast = Math.min(acc.fast, 1);
       } else if (spawn(type)) acc[type] -= 1; else acc[type] = Math.min(acc[type], 1.5);
     }
   }
@@ -687,6 +712,7 @@ function update(dt) {
   }
 
   if (toastT > 0) toastT -= dt;
+  if (bannerT > 0) bannerT -= dt;
   for (const f of floaters) f.t += dt;
   floaters = floaters.filter(f => f.t < 1.2);
   if (miles >= CITY_MILES) end('You made it to LA! Somehow awake.');
@@ -788,7 +814,80 @@ function renderScene() {
   const list = vehicles.slice().sort((a, b) => a.pos - b.pos);
   for (const v of list) if (v.type === 'accident') drawAccident(v); else drawVehicle(v, false);
   drawVehicle(P, true);
+  renderLighting();
   sg.restore();
+}
+
+/* Dusk / night tint, drawn over the road and cars (not the HUD) */
+function renderLighting() {
+  if (mode === 'menu') return;
+  const { dusk, night } = lightAt(miles);
+  if (dusk < 0.002 && night < 0.002) return;
+  const g = sg;
+  g.save();
+  if (dusk > 0.002) {
+    // sky colors washed over the road: fading orange/pink/crimson ahead, purple, then deep blue-gray
+    g.globalCompositeOperation = 'multiply'; g.globalAlpha = dusk;
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, '#ff9a66'); gr.addColorStop(0.12, '#f07a96'); gr.addColorStop(0.3, '#c46a9a');
+    gr.addColorStop(0.6, '#8f78c0'); gr.addColorStop(1, '#6a78ac');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = dusk * 0.12;
+    g.fillStyle = '#7d8099'; g.fillRect(0, 0, W, H);                       // gray haze
+    g.globalCompositeOperation = 'screen'; g.globalAlpha = dusk * 0.4;      // glowing horizon edge
+    const hz = g.createLinearGradient(0, 0, 0, 160);
+    hz.addColorStop(0, '#ff5a2e'); hz.addColorStop(0.5, 'rgba(220,60,90,.5)'); hz.addColorStop(1, 'rgba(200,50,90,0)');
+    g.fillStyle = hz; g.fillRect(0, 0, W, 160);
+  }
+  if (night > 0.002) {
+    // deep cool shadows: navy / indigo / charcoal
+    g.globalCompositeOperation = 'multiply'; g.globalAlpha = night;
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, '#2c3566'); gr.addColorStop(0.5, '#3a3f78'); gr.addColorStop(1, '#33374e');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    // moonlight: pale pockets pinned to the road so they scroll past
+    g.globalCompositeOperation = 'screen';
+    const SPACING = 75;
+    for (let k = Math.floor((P.pos - 30) / SPACING); k < (P.pos + 80) / SPACING; k++) {
+      const y = PLAYER_Y - (k * SPACING - P.pos) * PX;
+      const h = Math.abs(Math.sin(k * 12.9898) * 43758.5453) % 1;                 // stable per-patch random
+      const x = ROAD_L + 30 + h * (ROAD_R - ROAD_L - 60), r = 70 + h * 50;
+      const mg = g.createRadialGradient(x, y, 0, x, y, r);
+      mg.addColorStop(0, `rgba(188,212,255,${0.32 * night})`); mg.addColorStop(1, 'rgba(188,212,255,0)');
+      g.fillStyle = mg; g.globalAlpha = 1; g.beginPath(); g.ellipse(x, y, r * 0.7, r, 0, 0, 7); g.fill();
+    }
+    // headlights + tail lights: warm, sharp pockets of light
+    g.globalCompositeOperation = 'lighter';
+    const lights = (x, y, hh, beam, wide) => {
+      const top = y - hh / 2, bot = y + hh / 2;
+      const cg = g.createLinearGradient(0, top, 0, top - beam);
+      cg.addColorStop(0, `rgba(255,214,140,${0.42 * night})`); cg.addColorStop(1, 'rgba(255,214,140,0)');
+      g.fillStyle = cg; g.beginPath(); g.moveTo(x - 12, top); g.lineTo(x + 12, top);
+      g.lineTo(x + wide, top - beam); g.lineTo(x - wide, top - beam); g.closePath(); g.fill();
+      for (const s of [-1, 1]) {
+        const hx = x + s * 9;
+        const hg2 = g.createRadialGradient(hx, top + 2, 0, hx, top + 2, 12);
+        hg2.addColorStop(0, `rgba(255,240,200,${0.9 * night})`); hg2.addColorStop(1, 'rgba(255,240,200,0)');
+        g.fillStyle = hg2; g.fillRect(hx - 12, top - 10, 24, 24);
+        const tg = g.createRadialGradient(hx, bot - 4, 0, hx, bot - 4, 14);
+        tg.addColorStop(0, `rgba(255,40,30,${0.8 * night})`); tg.addColorStop(1, 'rgba(255,40,30,0)');
+        g.fillStyle = tg; g.fillRect(hx - 14, bot - 18, 28, 28);
+      }
+    };
+    for (const v of vehicles) {
+      if (v.type === 'accident') {                                   // fire glows in the dark
+        const y = sy(v), fg = g.createRadialGradient(v.x, y, 0, v.x, y, 110);
+        fg.addColorStop(0, `rgba(255,150,40,${0.5 * night})`); fg.addColorStop(1, 'rgba(255,90,0,0)');
+        g.fillStyle = fg; g.fillRect(v.x - 110, y - 110, 220, 220);
+        continue;
+      }
+      if (v.type === 'police') continue;
+      const y = sy(v); if (y < -300 || y > H + 120) continue;
+      lights(v.x, y, (v.spr || spr.player).height, v.type === 'fast' ? 220 : 150, v.type === 'fast' ? 54 : 40);
+    }
+    lights(P.x, PLAYER_Y, spr.player.height, 170, 44);
+  }
+  g.restore();
 }
 
 function dist10(d) { return d > 100 ? Math.round(d / 10) * 10 : Math.round(d / 5) * 5; }
@@ -905,6 +1004,14 @@ function renderHUD() {
   // drowsy hint + toast + floaters
   if (sleep < DROWSY_AT && Math.floor(t * 2.5) % 2 === 0) txt(hg, 'DROWSY! COFFEE >', 270, 668, 9, '#ff5a4a', 'right');
   if (toastT > 0) txt(hg, toastMsg, 190, 360, 11, '#fff', 'center');
+  if (bannerT > 0 && bannerLines) {                                  // dusk / night message
+    hg.save(); hg.globalAlpha = clamp(Math.min((BANNER_SECS - bannerT) / 0.3, bannerT / 0.6), 0, 1);
+    rrect(hg, 30, 280, 330, 76, 8); hg.fillStyle = 'rgba(10,12,24,.88)'; hg.fill();
+    hg.lineWidth = 3; hg.strokeStyle = '#f6c90e'; hg.stroke();
+    txt(hg, bannerLines[0], 195, 312, 11, '#f6c90e', 'center');
+    txt(hg, bannerLines[1], 195, 338, 11, '#f6c90e', 'center');
+    hg.restore();
+  }
   for (const f of floaters) txt(hg, f.txt, 380 - f.t * 10, 120 - f.t * 30, 11, '#4ade80', 'right');
 }
 
@@ -956,7 +1063,7 @@ $('menuBtn').onclick = showMenu;
 
 requestAnimationFrame(frame);
 
-window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, speedStage, stageYd, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, set stage(v){ speedStage=v; } };
+window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, speedStage, stageYd, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, set stage(v){ speedStage=v; }, phaseAt, lightAt, drinkCoffee };
 })();
 </script>
 </body>

@@ -131,8 +131,10 @@ const SPEEDING = 90;            // above this the cop warnings start
 const WARN_YD = 200;            // yards between each warning stage (radar, then police ahead)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
 const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
-const FAST_SPEED = 135;         // speeding cars from behind
-const FAST_SPAWN_YD = 200;      // yards behind the player where speeders appear (warning bubble starts here)
+const FAST_START = 105;         // black-car speed (mph) in mile 0
+const FAST_PER_MILE = 5;        // black cars get this much faster every full mile
+const FAST_MAX = 135;           // black-car top speed
+const FAST_SPAWN_YD = 300;      // yards behind the player where speeders appear (warning bubble starts here)
 const FAST_LANE_CD = 1.5;       // seconds a speeder waits after changing lanes before it can change again
 const ACC_MILES = 2;            // after this many miles the speeders start causing accidents
 const ACC_AHEAD = 250;          // yards past the top of the screen where the accident appears
@@ -141,7 +143,15 @@ const TOP_YD = PLAYER_Y / PX;   // yards from the player to the top edge of the 
 const POLICE_X = 372;
 const CITY_MILES = 383;
 const LANE_SPEEDS = [[90, 100], [65, 70], [40, 50]];  // mph for cars by lane: left (fast), middle, right (slow)
+const EASY_MILES = 2;           // first miles: left and middle lane traffic is slower
+const EASY_BLEND = 0.5;         // miles over which lane speeds ease up to normal after EASY_MILES
+const EASY_LANE_SPEEDS = [[70, 80], [55, 60], [40, 50]];
 const SEMI_SPEED = [40, 60];    // mph for semis (any lane)
+const fastSpeed = m => Math.min(FAST_MAX, FAST_START + FAST_PER_MILE * Math.floor(m));
+function laneBand(lane) {
+  const k = clamp((miles - EASY_MILES) / EASY_BLEND, 0, 1), e = EASY_LANE_SPEEDS[lane], n = LANE_SPEEDS[lane];
+  return [e[0] + (n[0] - e[0]) * k, e[1] + (n[1] - e[1]) * k];
+}
 const MIN_SPAWN_GAP = 40;       // yards of clear road needed to spawn behind/ahead of another vehicle in the lane
 const NEAR_WIN = [-25, 70], NEAR_MAX = 1;      // max vehicles per lane around the screen
 const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the wider area
@@ -422,8 +432,8 @@ function spawn(type, forceRel) {
   else if (semi) lane = Math.random() < (night ? 0.5 : 0.86) ? 2 : 1;
   else           lane = night ? pick([0, 2]) : pick([0, 0, 0, 1, 1, 1, 2]);   // night: only fast or slow cars
   // Speed depends on the lane: left = fast lane, right = slow lane. Semis always SEMI_SPEED.
-  const band = LANE_SPEEDS[lane];
-  const desired = fast ? FAST_SPEED : semi ? rnd(SEMI_SPEED[0], SEMI_SPEED[1]) : rnd(band[0], band[1]);
+  const band = laneBand(lane);
+  const desired = fast ? fastSpeed(miles) : semi ? rnd(SEMI_SPEED[0], SEMI_SPEED[1]) : rnd(band[0], band[1]);
   let rel;
   if (fast) rel = -rnd(FAST_SPAWN_YD, FAST_SPAWN_YD + 20);
   else if (forceRel != null) rel = forceRel;
@@ -452,15 +462,20 @@ const accBlocks = (v, lane) => { const g = accGap(v, lane); return g != null && 
 // Fastest speed (mph) that can still stop before a stationary obstacle `d` yards away at ~25 mph/s braking
 const stopSpeed = d => Math.sqrt(Math.max(0, d) * 2 * 25 / MPH);
 
-// Regular cars and semis ignore the player when choosing speed: they never brake for you (or pass you),
-// so pulling in front of faster traffic gets you rear-ended. They still slow for other cars and wrecks.
+// Regular cars and semis treat the player like any other vehicle: they slow down behind you and/or pass you.
+// (Only the black speeders ignore you.)
 function updNPC(v, dt) {
   v.cd -= dt;
   const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
-  let L = leader(v, v.laneTarget, true), L2 = leader(v, Math.round(v.lane), true);
+  let L = leader(v, v.laneTarget), L2 = leader(v, Math.round(v.lane));
   if (L2 && (!L || L2.gap < L.gap)) L = L2;
   let tgt = v.desired;
   if (L && L.gap < 40) tgt = Math.min(tgt, L.o.speed + (L.gap - 14) * 0.8);
+  // Hard safety: never close in on the player; match speed when very near, brake as needed when farther
+  if (L && L.o === P) {
+    if (L.gap < 3) tgt = Math.min(tgt, P.speed - 5);
+    else if (v.speed > P.speed) tgt = Math.min(tgt, P.speed + stopSpeed(L.gap - 3) * 0.5);
+  }
 
   // Accident in my lane: slow way down, then move over one lane
   const cur = Math.round(v.laneTarget), ag = accGap(v, cur);
@@ -477,9 +492,10 @@ function updNPC(v, dt) {
   }
 
   if (settled && v.cd <= 0) {
-    if (L && L.gap < 32 && L.o.speed < v.desired - 1.5) {                // blocked: pass on the left
-      const t2 = v.laneTarget - 1;
-      if (t2 >= (v.type === 'semi' ? 1 : 0) && !accBlocks(v, t2) && clearLane(v, t2)) { v.laneTarget = t2; v.cd = 2.5; }
+    if (L && L.gap < (L.o === P ? 45 : 32) && L.o.speed < v.desired - 1.5) {   // blocked: pass (left first, then right)
+      for (const t2 of [v.laneTarget - 1, v.laneTarget + 1]) {
+        if (t2 >= (v.type === 'semi' ? 1 : 0) && t2 <= 2 && !accBlocks(v, t2) && clearLane(v, t2)) { v.laneTarget = t2; v.cd = 2.5; break; }
+      }
     } else if (v.laneTarget !== v.home) {                                  // drift back toward home lane
       const t2 = v.laneTarget + Math.sign(v.home - v.laneTarget), Lt = leader(v, t2);
       if (!accBlocks(v, t2) && clearLane(v, t2, 22, 12) && (!Lt || Lt.gap > 35 || Lt.o.speed >= v.desired - 1)) { v.laneTarget = t2; v.cd = 2.5; }
@@ -491,7 +507,7 @@ function updNPC(v, dt) {
 // Speeders: dodge traffic and accidents, but never the player. If you're in their lane, they hit you.
 // They pick the adjacent lane with the most open road and then hold it for FAST_LANE_CD seconds (no weaving).
 function updFast(v, dt) {
-  v.desired = FAST_SPEED;
+  v.desired = fastSpeed(miles);
   v.cd -= dt;
   const lane = Math.round(v.laneTarget), pl = Math.round(P.laneTarget);
   const L = leader(v, lane, true);
@@ -502,20 +518,10 @@ function updFast(v, dt) {
     const chasing = overlapLane({ lane, laneTarget: lane }, P) && pGap > -2 && pGap < L.gap;
     const isAcc = L.o.type === 'accident';
     const look = isAcc ? 160 : v.speed > 100 ? 100 : 45;
-    // Below the bottom of the screen nobody can see it, so it never gets stuck: it hops lanes instantly,
-    // and if every lane is blocked it just slips through traffic until it reaches the screen.
-    const offscreen = sy(v) > H + 50;
     if (!chasing && L.gap < look && L.o.speed < v.speed) {
       let moved = false;
       const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
-      if (offscreen && !isAcc) {
-        const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
-        const opts = [0, 1, 2].filter(l => l !== lane && clearLane(v, l, 12, 8, 0))
-          .map(l => ({ l, g: openRoad(l) })).filter(o => o.g > L.gap + 10)
-          .sort((a, b) => ((a.l === pl) - (b.l === pl)) || (b.g - a.g));
-        if (opts.length) { v.fromLane = lane; v.laneTarget = v.lane = opts[0].l; v.x = laneX(v.lane); v.cd = FAST_LANE_CD; }
-        moved = true;                                                        // never slow down off-screen
-      } else if (v.cd <= 0 && settled && (!isAcc || L.gap < 90)) {
+      if (v.cd <= 0 && settled && (!isAcc || L.gap < 90)) {
         const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
         const opts = [lane - 1, lane + 1]
           .filter(l => l >= 0 && l <= 2 && !accBlocks(v, l) && clearLane(v, l, 10, 5, 0.4))
@@ -530,6 +536,17 @@ function updFast(v, dt) {
     }
   }
   v.speed += clamp(tgt - v.speed, -30 * dt, 15 * dt);
+}
+
+// Hard safety net: a speeder may never end up inside another vehicle (the player is the only thing it can hit)
+function keepSpeederOut(v) {
+  for (const o of vehicles) {
+    if (o === v || o.type === 'police' || Math.abs(o.lane - v.lane) >= 0.75) continue;
+    const minD = (o.len + v.len) / 2 + 1;
+    if (o.pos - v.pos < minD && o.pos - v.pos > -minD * 0.5) {
+      v.pos = o.pos - minD; v.speed = Math.min(v.speed, o.speed);
+    }
+  }
 }
 
 // Two burnt, crumpled cars
@@ -667,6 +684,7 @@ function update(dt) {
       v.x = laneX(v.lane);
     }
     v.pos += v.speed * MPH * dt;
+    if (v.type === 'fast') keepSpeederOut(v);
   }
   // After ACC_MILES, a speeder crashes the moment it leaves the top of the screen, ACC_AHEAD yards further up the road
   if (miles >= ACC_MILES) {

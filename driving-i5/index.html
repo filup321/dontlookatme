@@ -8,7 +8,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <style>
   :root { --yellow:#f6c90e; --ink:#0b0b10; }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  input { -webkit-user-select:text; user-select:text; }   /* leaderboard name box must stay editable */
   html, body { margin:0; height:100%; background:#08080c; overflow:hidden; touch-action:none;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent;
     font-family:"Press Start 2P", ui-monospace, Menlo, monospace; }
@@ -84,6 +85,8 @@
       <li><b>HOLD</b> screen = gas</li>
       <li><b>SWIPE</b> &larr; &rarr; = change lane</li>
       <li><b>SWIPE</b> &darr; = brake</li>
+      <li><b>BIG SWIPE</b> &darr; = HARD BRAKE</li>
+      <li><b>UNDER 40 MPH</b> = traffic hits you</li>
       <li><b>SWIPE</b> across screen = 2 lanes</li>
       <li><b>TAP</b> COFFEE = wake up</li>
       <li><b>DON'T</b> rear-end anything</li>
@@ -126,7 +129,7 @@ const ROAD_L = 64, ROAD_R = 356, LANE_W = (ROAD_R - ROAD_L) / 3;
 const PX = 10;                  // screen pixels per yard
 const PLAYER_Y = 540;           // where the player's car sits on screen
 const MPH = 1760 / 3600;        // yards per second per 1 mph
-const TOP_SPEED = 100;
+const TOP_SPEED = 120;
 const SPEEDING = 90;            // above this the cop warnings start
 const WARN_YD = 200;            // yards between each warning stage (radar, then police ahead)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
@@ -152,6 +155,14 @@ function laneBand(lane) {
   const k = clamp((miles - EASY_MILES) / EASY_BLEND, 0, 1), e = EASY_LANE_SPEEDS[lane], n = LANE_SPEEDS[lane];
   return [e[0] + (n[0] - e[0]) * k, e[1] + (n[1] - e[1]) * k];
 }
+const CRASH_BELOW = 40;         // mph: below this, cars and speeders drive straight into you instead of slowing down
+const TRAFFIC_START = 2;        // miles: traffic starts getting denser after this
+const TRAFFIC_PER_MILE = 0.07;  // +7% cars and semis per mile past TRAFFIC_START
+const TRAFFIC_MAX = 2.5;        // traffic density multiplier cap
+const DUSK_SLEEP = 50;          // % the sleep bar jumps up to when dusk begins (if it's lower)
+const NIGHT_SLEEP = 75;         // % the sleep bar jumps up to when night begins (if it's lower)
+const HARD_BRAKE_MULT = 6;      // hard brake slows you 6x faster than coasting (normal brake is BRAKE_MULT)
+const trafficMult = m => Math.min(TRAFFIC_MAX, 1 + TRAFFIC_PER_MILE * Math.max(0, m - TRAFFIC_START));
 const MIN_SPAWN_GAP = 40;       // yards of clear road needed to spawn behind/ahead of another vehicle in the lane
 const NEAR_WIN = [-25, 70], NEAR_MAX = 1;      // max vehicles per lane around the screen
 const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the wider area
@@ -298,7 +309,7 @@ let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
 let P, vehicles, sleep, miles, coffeeCd, speedStage, stageYd, police, toastMsg, toastT;
 let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
-let msgDusk, msgNight, bannerLines, bannerT;
+let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
 
 function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:60, w:34, len:8, type:'player' }; }
@@ -306,9 +317,9 @@ function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:6
 function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
   speedStage = 0; stageYd = 0; police = null; toastMsg = ''; toastT = 0;
-  queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false };
+  queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
-  msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0;
+  msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
   for (let i = 0; i < 6; i++) spawn(i < 2 ? 'semi' : 'car', rnd(30, 150));
 }
 resetGame();
@@ -325,7 +336,11 @@ function cmd(fn) {
 function setHold(v) { cmd(() => { effHold = v; }); }
 function steer(dir) { cmd(() => { P.laneTarget = clamp(P.laneTarget + dir, 0, 2); }); }
 function refreshHold() { setHold(holdSrc.ptr || holdSrc.key); }
-function refreshBrake() { const v = holdSrc.brakeP || holdSrc.brakeK; cmd(() => { effBrake = v; }); }
+function refreshBrake() { const v = holdSrc.brakeP || holdSrc.brakeK, h = holdSrc.hardP; cmd(() => { effBrake = v; effHard = h && v; }); }
+function boostSleep(to) {                       // bar jumps up to `to`% (never lowers it)
+  if (sleep >= to) return;
+  floaters.push({ txt:'+' + Math.round(to - sleep) + '%', t:0 }); sleep = to;
+}
 function drinkCoffee() {
   if (mode !== 'play' || coffeeCd > 0) return;
   const boost = phaseAt(miles) === 'night' ? NIGHT_COFFEE : cfg.coffee;
@@ -334,7 +349,7 @@ function drinkCoffee() {
 }
 
 let holdId = null, sx = 0, sy0 = 0, swipeSteps = 0, swipeDir = 0;
-const BRAKE_ON_PX = 40, BRAKE_OFF_PX = 22, LANE_SWIPE_PX = 34;
+const BRAKE_ON_PX = 40, BRAKE_OFF_PX = 22, LANE_SWIPE_PX = 34, HARD_ON_PX = 120, HARD_OFF_PX = 95;   // HARD_* = big down swipe
 stage.addEventListener('pointerdown', e => {
   if (e.target.closest('.ui') || mode !== 'play') return;
   e.preventDefault();
@@ -352,7 +367,10 @@ stage.addEventListener('pointermove', e => {
   // Swipe down = brake (stays on until the finger comes back up or lifts)
   const dy = e.clientY - sy0;
   if (!holdSrc.brakeP && dy > BRAKE_ON_PX * scale) { holdSrc.brakeP = true; refreshBrake(); }
-  else if (holdSrc.brakeP && dy < BRAKE_OFF_PX * scale) { holdSrc.brakeP = false; refreshBrake(); }
+  else if (holdSrc.brakeP && dy < BRAKE_OFF_PX * scale) { holdSrc.brakeP = false; holdSrc.hardP = false; refreshBrake(); }
+  // Big swipe down = hard brake (drops back to a normal brake if the finger comes back up a bit)
+  if (holdSrc.brakeP && !holdSrc.hardP && dy > HARD_ON_PX * scale) { holdSrc.hardP = true; refreshBrake(); }
+  else if (holdSrc.hardP && dy < HARD_OFF_PX * scale) { holdSrc.hardP = false; refreshBrake(); }
   // Swipe sideways = 1 lane; swiping about 2/3 of the screen width (the whole road) = 2 lanes
   const dx = e.clientX - sx, ax = Math.abs(dx), sign = dx > 0 ? 1 : -1;
   const twoLane = (W * scale) * (2 / 3);
@@ -364,9 +382,11 @@ stage.addEventListener('pointermove', e => {
 });
 const release = e => {
   if (e.pointerId !== holdId) return;
-  holdId = null; holdSrc.ptr = false; holdSrc.brakeP = false; refreshHold(); refreshBrake();
+  holdId = null; holdSrc.ptr = false; holdSrc.brakeP = false; holdSrc.hardP = false; refreshHold(); refreshBrake();
 };
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(n => stage.addEventListener(n, release));
+['contextmenu', 'gesturestart', 'gesturechange'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
+document.addEventListener('selectstart', e => { if (!e.target.closest || !e.target.closest('input')) e.preventDefault(); });
 $('coffee').addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); drinkCoffee(); });
 
 window.addEventListener('keydown', e => {
@@ -444,7 +464,9 @@ function spawn(type, forceRel) {
     if (Math.abs(o.laneTarget - lane) < 0.7 && Math.abs(o.pos - pos) < (o.len + len) / 2 + (fast ? 25 : MIN_SPAWN_GAP)) return false;
   }
   // Anti-gridlock: don't let any one lane fill up (rolling cap, so jams stay short)
-  if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= NEAR_MAX || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= (night ? NIGHT_WIDE_MAX : WIDE_MAX))) return false;
+  const tm = trafficMult(miles);
+  const nearMax = NEAR_MAX + (tm >= 1.6 ? 1 : 0), wideMax = (night ? NIGHT_WIDE_MAX : WIDE_MAX) + Math.floor((tm - 1) / 0.75);
+  if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= nearMax || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= wideMax)) return false;
   const v = { type, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
     x: laneX(lane), cd: fast ? 0 : semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
     spr: fast ? spr.fast : semi ? pick(spr.semis) : pick(spr.cars) };
@@ -467,7 +489,8 @@ const stopSpeed = d => Math.sqrt(Math.max(0, d) * 2 * 25 / MPH);
 function updNPC(v, dt) {
   v.cd -= dt;
   const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
-  let L = leader(v, v.laneTarget), L2 = leader(v, Math.round(v.lane));
+  const ghost = P.speed < CRASH_BELOW;          // too slow: traffic doesn't avoid you
+  let L = leader(v, v.laneTarget, ghost), L2 = leader(v, Math.round(v.lane), ghost);
   if (L2 && (!L || L2.gap < L.gap)) L = L2;
   let tgt = v.desired;
   if (L && L.gap < 40) tgt = Math.min(tgt, L.o.speed + (L.gap - 14) * 0.8);
@@ -645,11 +668,13 @@ function update(dt) {
   sleep -= (cfg.drain + DRAIN_PER_MILE * Math.floor(miles)) * drainMult * dt;
   if (!msgDusk && miles >= DUSK_START - FADE_MI && miles < NIGHT_START - FADE_MI) { msgDusk = true; banner(['WATCH YOUR ENERGY LEVELS', 'AS THE NIGHT APPROACHES']); }
   if (!msgNight && miles >= NIGHT_START - FADE_MI && miles < NIGHT_END) { msgNight = true; banner(['STAY ALERT: LOTS OF', 'TRUCKS AND SPEEDERS']); }
+  if (!sleepDusk && miles >= DUSK_START) { sleepDusk = true; boostSleep(DUSK_SLEEP); }
+  if (!sleepNight && miles >= NIGHT_START) { sleepNight = true; boostSleep(NIGHT_SLEEP); }
   if (sleep <= 0) { sleep = 0; return end('You fell asleep at the wheel.'); }
   coffeeCd = Math.max(0, coffeeCd - dt);
 
   // player
-  if (effBrake) P.speed -= COAST_DECEL * BRAKE_MULT * dt;                       // braking beats gas
+  if (effBrake) P.speed -= COAST_DECEL * (effHard ? HARD_BRAKE_MULT : BRAKE_MULT) * dt;                       // braking beats gas
   else if (effHold) P.speed += Math.max(0.6, 9 * (1 - Math.pow(P.speed / TOP_SPEED, 8))) * dm * dt;
   else P.speed -= COAST_DECEL * dt;
   P.speed = clamp(P.speed, 15, TOP_SPEED);
@@ -663,7 +688,8 @@ function update(dt) {
 
   // spawning
   const nightMult = ph === 'night' ? 2 : 1, maxFast = ph === 'night' ? 3 : 2;   // night: 2x semis and speeders
-  acc.semi += cfg.semi * nightMult / 60 * dt; acc.car += cfg.car / 60 * dt; acc.fast += cfg.fast * nightMult / 60 * dt;
+  const tm = trafficMult(miles);
+  acc.semi += cfg.semi * nightMult * tm / 60 * dt; acc.car += cfg.car * tm / 60 * dt; acc.fast += cfg.fast * nightMult / 60 * dt;
   for (const type of ['semi', 'car', 'fast']) {
     if (acc[type] >= 1) {
       if (type === 'fast') {
@@ -763,7 +789,7 @@ function drawVehicle(v, isPlayer) {
     sg.fillStyle = gr; sg.beginPath(); sg.moveTo(-14, -img.height / 2); sg.lineTo(14, -img.height / 2);
     sg.lineTo(46, -img.height / 2 - 120); sg.lineTo(-46, -img.height / 2 - 120); sg.fill();
   }
-  if (isPlayer && effBrake) { sg.fillStyle = 'rgba(255,40,30,.35)'; sg.fillRect(-20, img.height / 2 - 6, 40, 22); }
+  if (isPlayer && effBrake) { sg.fillStyle = effHard ? 'rgba(255,40,30,.6)' : 'rgba(255,40,30,.35)'; sg.fillRect(-20, img.height / 2 - 6, 40, 22); }
   const imgToDraw = isPlayer ? spr.player : (v.type === 'police' ? spr.police : img);
   sg.drawImage(imgToDraw, -imgToDraw.width / 2, -imgToDraw.height / 2);
   if (v.type === 'police') {                                      // light bar
@@ -951,7 +977,8 @@ function renderHUD() {
   hg.fillStyle = '#222'; hg.fillRect(308, 58, 60, 5);
   hg.fillStyle = over ? '#ff3a2a' : '#4ade80'; hg.fillRect(308, 58, 60 * (P.speed / TOP_SPEED), 5);
 
-  if (effBrake) txt(hg, 'BRAKING', 380, 90, 9, '#ff5a4a', 'right');
+  if (effBrake) txt(hg, effHard ? 'HARD BRAKE' : 'BRAKING', 380, 90, 9, '#ff5a4a', 'right');
+  if (P.speed < CRASH_BELOW && Math.floor(t * 3) % 2 === 0) txt(hg, 'TOO SLOW!', 10, 86, 9, '#ff5a4a');
 
   // sleep meter (right edge)
   const mx = 398, my = 124, mw = 16, mh = 340;

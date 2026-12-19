@@ -823,7 +823,7 @@
     const v = cell.value;
     if (cell.type === "photo") return v;
     if (cell.type === "shape") return v.geom + ":" + v.color;
-    return "text:" + v;
+    return "text:" + v + (cell.rot ? "@" + cell.rot : "");
   }
 
   // Color names for shapes, keyed by hex. A shape accepts its shape name, its color, or both ("purple heart").
@@ -873,6 +873,7 @@
   // ---- Daily Recall: one hand-made 4x4 grid per day, one try, no hints ----
   // To add a day: copy an entry, change id/until/cells, and put its pictures in assets/images/.
   // Text cells can carry a "color" (hex, no #) to match colored numbers/letters on the slide.
+  // Text cells can also carry "rot" (degrees, e.g. 180 for upside down); an upside-down 5 is a different item from a normal 5.
   // Each grid is playable from the previous grid's "until" (or immediately, for the first one) up to its own "until".
   // "until" is written with an explicit Pacific offset: -08:00 in winter (PST), -07:00 in summer (PDT).
   const DAILY_GRIDS = [
@@ -1074,6 +1075,28 @@
         {"r":3,"c":2,"type":"shape","value":{"geom": "mathDivide", "color": "000000"}},
         {"r":3,"c":3,"type":"text","value":"2"}
       ]
+    },
+    {
+      id: "2026-12-19",
+      until: "2026-12-20T01:00:00-08:00",
+      cells: [
+        {"r":0,"c":0,"type":"photo","value":"daily10-r0c0.png"},
+        {"r":0,"c":1,"type":"photo","value":"daily10-r0c1.png"},
+        {"r":0,"c":2,"type":"photo","value":"daily10-r0c2.png"},
+        {"r":0,"c":3,"type":"photo","value":"daily10-r0c3.png"},
+        {"r":1,"c":0,"type":"photo","value":"daily10-r1c0.png"},
+        {"r":1,"c":1,"type":"photo","value":"daily10-r1c1.png"},
+        {"r":1,"c":2,"type":"photo","value":"daily10-r1c2.png"},
+        {"r":1,"c":3,"type":"photo","value":"daily10-r1c3.png"},
+        {"r":2,"c":0,"type":"photo","value":"daily10-r2c0.png"},
+        {"r":2,"c":1,"type":"photo","value":"daily10-r2c1.png"},
+        {"r":2,"c":2,"type":"photo","value":"daily10-r2c2.png"},
+        {"r":2,"c":3,"type":"photo","value":"daily10-r2c3.png"},
+        {"r":3,"c":0,"type":"text","value":"5"},
+        {"r":3,"c":1,"type":"text","value":"5","rot":180},
+        {"r":3,"c":2,"type":"photo","value":"daily10-r3c2.png"},
+        {"r":3,"c":3,"type":"photo","value":"daily10-r3c3.png"}
+      ]
     }
   ];
   const DAILY_STUDY_SECONDS = 15;
@@ -1177,7 +1200,10 @@
       return `<img src="assets/images/${cell.value}" alt="">`;
     }
     if (cell.type === "text") {
-      const colorStyle = cell.color ? ` style="color:${hex(cell.color)}"` : "";
+      const styles = [];
+      if (cell.color) styles.push(`color:${hex(cell.color)}`);
+      if (cell.rot) styles.push(`transform:rotate(${Number(cell.rot)}deg)`);
+      const colorStyle = styles.length ? ` style="${styles.join(";")}"` : "";
       return `<div class="cell-text"${colorStyle}>${escapeHtml(cell.value)}</div>`;
     }
     if (cell.type === "shape") {

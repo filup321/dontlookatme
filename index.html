@@ -816,7 +816,89 @@
     "united-states.png": ["united states"],
     "waffle.png": ["waffle"],
     "watermelon.png": ["watermelon"],
-    "zebra.png": ["zebra"]
+    "zebra.png": ["zebra"],
+    "pr-medium1-r0c0.jpg": ["watermelon"],
+    "text:RED": ["red"],
+    "cube:FF0000": ["cube"],
+    "pr-medium1-r2c1.png": ["tomato"],
+    "pr-medium2-r0c0.jpg": ["earth", "globe", "world", "planet"],
+    "ellipse:FF00FF": ["circle"],
+    "pr-medium2-r1c0.jpg": ["texas"],
+    "pr-medium2-r1c1.jpg": ["pangolin"],
+    "pr-medium2-r2c0.jpg": ["washington"],
+    "pr-medium2-r2c1.jpg": ["seagull", "gull"],
+    "pr-medium3-r0c0.png": ["spade"],
+    "heart:000000": ["heart"],
+    "pr-medium3-r1c0.jpg": ["bear", "grizzly"],
+    "heart:4285F4": ["heart"],
+    "pr-medium3-r2c0.jpg": ["crow", "raven"],
+    "heart:FF0000": ["heart"],
+    "triangle:000000": ["triangle"],
+    "triangle:DD7E6B": ["triangle"],
+    "pr-medium4-r1c0.png": ["rat", "mouse"],
+    "pr-medium4-r1c1.jpg": ["pig"],
+    "text:404": ["404", "four oh four"],
+    "text:444": ["444", "four four four"],
+    "pr-medium5-r0c0.jpg": ["mcdonalds"],
+    "octagon:FF0000": ["octagon", "stop sign"],
+    "pr-medium5-r1c0.jpg": ["club", "clover"],
+    "pr-medium5-r1c1.jpg": ["massachusetts"],
+    "pr-medium5-r2c0.png": ["celtics", "leprechaun"],
+    "text:0": ["0", "zero"],
+    "rect:FF0000": ["square"],
+    "pr-medium6-r0c1.jpg": ["bud light", "budweiser"],
+    "pr-medium6-r1c0.jpg": ["bison", "buffalo"],
+    "pr-medium6-r1c1.jpg": ["byu", "y", "brigham young"],
+    "pr-medium6-r2c0.png": ["diamond"],
+    "pr-medium6-r2c1.jpg": ["idaho"],
+    "pr-medium7-r0c0.png": ["starbucks"],
+    "pr-medium7-r0c1.jpg": ["opera house", "sydney"],
+    "pr-medium7-r1c0.jpg": ["west virginia"],
+    "star5:FFFF00": ["star"],
+    "pr-medium7-r2c1.png": ["tuna", "fish"],
+    "pr-medium8-r0c1.jpg": ["eiffel tower", "eiffel", "paris"],
+    "pr-medium8-r1c0.png": ["football"],
+    "text:tree": ["tree"],
+    "cube:F6B26B": ["cube"],
+    "pr-medium8-r2c1.jpg": ["deer", "buck"],
+    "cloud:00FF00": ["cloud"],
+    "pr-medium9-r0c1.jpg": ["skunk"],
+    "text:42": ["42", "forty two"],
+    "pr-medium9-r2c0.jpg": ["basketball"],
+    "pr-medium9-r2c1.jpg": ["pyramid", "egypt"],
+    "pr-medium10-r0c0.jpg": ["soccer ball", "soccer"],
+    "pr-medium10-r1c0.jpg": ["turkey"],
+    "sun:741B47": ["sun"],
+    "text:3rd": ["3rd", "third"],
+    "pr-medium10-r2c1.jpg": ["easter island", "moai", "statues"],
+    "pr-medium11-r0c0.jpg": ["orca", "killer whale", "whale"],
+    "smileyFace:FFFFFF": ["smiley face", "smiley", "smile", "happy face", "happy"],
+    "pr-medium11-r1c0.jpg": ["arch", "st louis"],
+    "text:bowl": ["bowl"],
+    "pr-medium11-r2c1.png": ["baseball"],
+    "triangle:4285F4": ["triangle"],
+    "pr-medium12-r0c1.jpg": ["turtle"],
+    "text:77": ["77", "seventy seven"],
+    "text:777": ["777", "seven seven seven", "triple seven"],
+    "pr-medium12-r2c0.jpg": ["desert", "mesa", "butte", "canyon", "monument valley", "sedona"],
+    "pr-medium12-r2c1.jpg": ["hockey stick", "hockey"],
+    "text:wing": ["wing"],
+    "ellipse:9900FF": ["circle"],
+    "pr-medium13-r1c0.jpg": ["butterfly", "monarch"],
+    "text:2x": ["2x", "2 x", "two x", "two times"],
+    "pr-medium13-r2c0.png": ["golf ball", "golf"],
+    "pr-medium13-r2c1.jpg": ["golden gate", "bridge"],
+    "pr-medium14-r0c0.jpg": ["tennis ball", "tennis"],
+    "pr-medium14-r0c1.jpg": ["statue of liberty", "liberty"],
+    "pr-medium14-r1c0.png": ["wolf"],
+    "text:3x": ["3x", "3 x", "three x", "three times"],
+    "lightningBolt:FFFF00": ["lightning bolt", "lightning"],
+    "text:wall": ["wall"],
+    "pr-medium15-r0c0.jpg": ["8 ball", "eight ball", "pool ball"],
+    "pr-medium15-r1c0.jpg": ["stonehenge", "stone henge"],
+    "text:toof": ["toof"],
+    "wideRect:FF0000": ["rectangle"],
+    "pr-medium15-r2c1.jpg": ["crocodile", "croc", "alligator", "gator"]
   };
 
   function itemId(cell) {
@@ -837,7 +919,13 @@
     "FFFF00": ["yellow"],
     "FF9900": ["orange"],
     "EEEEEE": ["gray", "grey", "light gray", "light grey", "white"],
-    "000000": ["black"]
+    "000000": ["black"],
+    "FF00FF": ["pink", "magenta", "purple"],
+    "DD7E6B": ["salmon", "pink", "peach", "coral", "brown"],
+    "F6B26B": ["orange", "tan", "peach"],
+    "00FF00": ["green", "lime"],
+    "741B47": ["maroon", "purple", "burgundy"],
+    "FFFFFF": ["white"]
   };
 
   // Photos/texts: slide-specific answers win; otherwise use the item's answers.
@@ -849,6 +937,26 @@
     return [...new Set(all)];
   }
 
+
+  // More Medium grids, used by Classic and Perfect Recall (from "Memory Game- Working 3x2 Medium update 12.21.pptx";
+  // slide 14 here = slide 1 of that deck). Their answers are in ITEM_ANSWERS.
+  ROUNDS.medium.push(
+    {"slide":14,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium1-r0c0.jpg"},{"r":0,"c":1,"type":"shape","value":{"geom":"cube","color":"38761D"}},{"r":1,"c":0,"type":"text","value":"23"},{"r":1,"c":1,"type":"text","value":"RED","color":"38761D"},{"r":2,"c":0,"type":"shape","value":{"geom":"cube","color":"FF0000"}},{"r":2,"c":1,"type":"photo","value":"pr-medium1-r2c1.png"}]},
+    {"slide":15,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium2-r0c0.jpg"},{"r":0,"c":1,"type":"shape","value":{"geom":"ellipse","color":"FF00FF"}},{"r":1,"c":0,"type":"photo","value":"pr-medium2-r1c0.jpg"},{"r":1,"c":1,"type":"photo","value":"pr-medium2-r1c1.jpg"},{"r":2,"c":0,"type":"photo","value":"pr-medium2-r2c0.jpg"},{"r":2,"c":1,"type":"photo","value":"pr-medium2-r2c1.jpg"}]},
+    {"slide":16,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium3-r0c0.png"},{"r":0,"c":1,"type":"shape","value":{"geom":"heart","color":"000000"}},{"r":1,"c":0,"type":"photo","value":"pr-medium3-r1c0.jpg"},{"r":1,"c":1,"type":"shape","value":{"geom":"heart","color":"4285F4"}},{"r":2,"c":0,"type":"photo","value":"pr-medium3-r2c0.jpg"},{"r":2,"c":1,"type":"shape","value":{"geom":"heart","color":"FF0000"}}]},
+    {"slide":17,"cells":[{"r":0,"c":0,"type":"shape","value":{"geom":"triangle","color":"000000"}},{"r":0,"c":1,"type":"shape","value":{"geom":"triangle","color":"DD7E6B"}},{"r":1,"c":0,"type":"photo","value":"pr-medium4-r1c0.png"},{"r":1,"c":1,"type":"photo","value":"pr-medium4-r1c1.jpg"},{"r":2,"c":0,"type":"text","value":"404"},{"r":2,"c":1,"type":"text","value":"444"}]},
+    {"slide":18,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium5-r0c0.jpg"},{"r":0,"c":1,"type":"shape","value":{"geom":"octagon","color":"FF0000"}},{"r":1,"c":0,"type":"photo","value":"pr-medium5-r1c0.jpg"},{"r":1,"c":1,"type":"photo","value":"pr-medium5-r1c1.jpg"},{"r":2,"c":0,"type":"photo","value":"pr-medium5-r2c0.png"},{"r":2,"c":1,"type":"text","value":"0","color":"38761D"}]},
+    {"slide":19,"cells":[{"r":0,"c":0,"type":"shape","value":{"geom":"rect","color":"FF0000"}},{"r":0,"c":1,"type":"photo","value":"pr-medium6-r0c1.jpg"},{"r":1,"c":0,"type":"photo","value":"pr-medium6-r1c0.jpg"},{"r":1,"c":1,"type":"photo","value":"pr-medium6-r1c1.jpg"},{"r":2,"c":0,"type":"photo","value":"pr-medium6-r2c0.png"},{"r":2,"c":1,"type":"photo","value":"pr-medium6-r2c1.jpg"}]},
+    {"slide":20,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium7-r0c0.png"},{"r":0,"c":1,"type":"photo","value":"pr-medium7-r0c1.jpg"},{"r":1,"c":0,"type":"photo","value":"pr-medium7-r1c0.jpg"},{"r":1,"c":1,"type":"text","value":"80"},{"r":2,"c":0,"type":"shape","value":{"geom":"star5","color":"FFFF00"}},{"r":2,"c":1,"type":"photo","value":"pr-medium7-r2c1.png"}]},
+    {"slide":21,"cells":[{"r":0,"c":0,"type":"text","value":"8"},{"r":0,"c":1,"type":"photo","value":"pr-medium8-r0c1.jpg"},{"r":1,"c":0,"type":"photo","value":"pr-medium8-r1c0.png"},{"r":1,"c":1,"type":"text","value":"tree"},{"r":2,"c":0,"type":"shape","value":{"geom":"cube","color":"F6B26B"}},{"r":2,"c":1,"type":"photo","value":"pr-medium8-r2c1.jpg"}]},
+    {"slide":22,"cells":[{"r":0,"c":0,"type":"shape","value":{"geom":"cloud","color":"00FF00"}},{"r":0,"c":1,"type":"photo","value":"pr-medium9-r0c1.jpg"},{"r":1,"c":0,"type":"text","value":"42"},{"r":1,"c":1,"type":"text","value":"0"},{"r":2,"c":0,"type":"photo","value":"pr-medium9-r2c0.jpg"},{"r":2,"c":1,"type":"photo","value":"pr-medium9-r2c1.jpg"}]},
+    {"slide":23,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium10-r0c0.jpg"},{"r":0,"c":1,"type":"text","value":"2"},{"r":1,"c":0,"type":"photo","value":"pr-medium10-r1c0.jpg"},{"r":1,"c":1,"type":"shape","value":{"geom":"sun","color":"741B47"}},{"r":2,"c":0,"type":"text","value":"3rd"},{"r":2,"c":1,"type":"photo","value":"pr-medium10-r2c1.jpg"}]},
+    {"slide":24,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium11-r0c0.jpg"},{"r":0,"c":1,"type":"shape","value":{"geom":"smileyFace","color":"FFFFFF"}},{"r":1,"c":0,"type":"photo","value":"pr-medium11-r1c0.jpg"},{"r":1,"c":1,"type":"text","value":"9"},{"r":2,"c":0,"type":"text","value":"bowl"},{"r":2,"c":1,"type":"photo","value":"pr-medium11-r2c1.png"}]},
+    {"slide":25,"cells":[{"r":0,"c":0,"type":"shape","value":{"geom":"triangle","color":"4285F4"}},{"r":0,"c":1,"type":"photo","value":"pr-medium12-r0c1.jpg"},{"r":1,"c":0,"type":"text","value":"77"},{"r":1,"c":1,"type":"text","value":"777"},{"r":2,"c":0,"type":"photo","value":"pr-medium12-r2c0.jpg"},{"r":2,"c":1,"type":"photo","value":"pr-medium12-r2c1.jpg"}]},
+    {"slide":26,"cells":[{"r":0,"c":0,"type":"text","value":"wing"},{"r":0,"c":1,"type":"shape","value":{"geom":"ellipse","color":"9900FF"}},{"r":1,"c":0,"type":"photo","value":"pr-medium13-r1c0.jpg"},{"r":1,"c":1,"type":"text","value":"2x"},{"r":2,"c":0,"type":"photo","value":"pr-medium13-r2c0.png"},{"r":2,"c":1,"type":"photo","value":"pr-medium13-r2c1.jpg"}]},
+    {"slide":27,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium14-r0c0.jpg"},{"r":0,"c":1,"type":"photo","value":"pr-medium14-r0c1.jpg"},{"r":1,"c":0,"type":"photo","value":"pr-medium14-r1c0.png"},{"r":1,"c":1,"type":"text","value":"3x"},{"r":2,"c":0,"type":"shape","value":{"geom":"lightningBolt","color":"FFFF00"}},{"r":2,"c":1,"type":"text","value":"wall"}]},
+    {"slide":28,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium15-r0c0.jpg"},{"r":0,"c":1,"type":"text","value":"4"},{"r":1,"c":0,"type":"photo","value":"pr-medium15-r1c0.jpg"},{"r":1,"c":1,"type":"text","value":"toof"},{"r":2,"c":0,"type":"shape","value":{"geom":"wideRect","color":"FF0000"}},{"r":2,"c":1,"type":"photo","value":"pr-medium15-r2c1.jpg"}]}
+  );
 
   // ===================== SECTION B2: MODES CONFIG =====================
 
@@ -1186,6 +1294,8 @@
 
   const SHAPES = {
     rect: (color) => `<div style="width:70%;height:70%;background:${hex(color)};border-radius:4px;"></div>`,
+    wideRect: (color) => `<div style="width:80%;height:39%;background:${hex(color)};border-radius:4px;"></div>`,
+    octagon: (color) => `<svg viewBox="0 0 100 100"><polygon fill="${hex(color)}" points="30,3 70,3 97,30 97,70 70,97 30,97 3,70 3,30"/></svg>`,
     ellipse: (color) => `<div style="width:70%;height:70%;background:${hex(color)};border-radius:50%;"></div>`,
     // Wide oval (about 2:1, like a stretched oval on the slide). "ellipse" above is a circle.
     oval: (color) => `<div style="width:80%;height:38%;background:${hex(color)};border-radius:50%;"></div>`,
@@ -1221,7 +1331,7 @@
         <rect x="20" y="35" width="60" height="20" rx="10" fill="${hex(color)}"/>
       </svg>`,
     smileyFace: (color) => `<svg viewBox="0 0 100 100">
-        <circle cx="50" cy="50" r="46" fill="${hex(color)}"/>
+        <circle cx="50" cy="50" r="46" fill="${hex(color)}"${color === "FFFFFF" ? ' stroke="#595959" stroke-width="3"' : ""}/>
         <circle cx="34" cy="40" r="7" fill="#1b1e2b"/>
         <circle cx="66" cy="40" r="7" fill="#1b1e2b"/>
         <path d="M28 62 Q50 85 72 62" stroke="#1b1e2b" stroke-width="6" fill="none" stroke-linecap="round"/>
@@ -1421,7 +1531,6 @@
     mode: null,
     round: null,
     question: null,
-    lastRoundIndexByMode: {},
     leaderboardTab: "classic",
     hintsLeft: 1,
     rerollsLeft: 1,
@@ -1634,22 +1743,43 @@
 
   // ---- Round selection ----
 
-  function pickRound(mode) {
-    // A slide can't come back until at least MIN_BEFORE_REPEAT other slides have been shown
-    // (fewer only if the mode has fewer slides than that).
-    const MIN_BEFORE_REPEAT = 5;
-    const pool = mode.contentPool;
-    const recent = appState.lastRoundIndexByMode[mode.name] || [];
-    const blocked = Math.min(MIN_BEFORE_REPEAT, pool.length - 1);
-    const recentBlocked = recent.slice(-blocked);
-    const choices = [];
-    for (let i = 0; i < pool.length; i++) {
-      if (blocked <= 0 || !recentBlocked.includes(i)) choices.push(i);
+  // Every grid in a mode is shown once before any of them repeats. What's been seen is saved in this
+  // browser, separately for each game mode + difficulty, so it survives closing the page.
+  // Once all have been seen, a fresh random pass starts, and the last MIN_BEFORE_REPEAT grids shown are
+  // held back so the end of one pass can't show up again right at the start of the next.
+  const MIN_BEFORE_REPEAT = 5;
+  const LS_SEEN_GRIDS = "dlam.seenGrids";
+  let seenGrids = null; // { modeName: { seen: [slide...], recent: [slide...] } }
+
+  function loadSeenGrids() {
+    if (!seenGrids) {
+      try { seenGrids = JSON.parse(localStorage.getItem(LS_SEEN_GRIDS) || "{}") || {}; } catch (e) { seenGrids = {}; }
     }
-    const idx = choices[Math.floor(Math.random() * choices.length)];
-    recent.push(idx);
-    appState.lastRoundIndexByMode[mode.name] = recent.slice(-MIN_BEFORE_REPEAT);
-    return pool[idx];
+    return seenGrids;
+  }
+
+  function pickRound(mode) {
+    const pool = mode.contentPool;
+    const entry = loadSeenGrids()[mode.name] || { seen: [], recent: [] };
+    let unseen = pool.filter(r => !entry.seen.includes(r.slide));
+    if (!unseen.length) unseen = pool; // all seen: start the next pass
+    const held = Math.min(MIN_BEFORE_REPEAT, pool.length - 1);
+    const recent = held > 0 ? entry.recent.slice(-held) : [];
+    const rested = unseen.filter(r => !recent.includes(r.slide));
+    const choices = rested.length ? rested : unseen;
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  // Called when the study timer starts, so a grid left behind the "Ready" box doesn't count as seen.
+  function markRoundSeen(mode, round) {
+    if (mode.variant === "daily") return;
+    const all = loadSeenGrids();
+    const entry = all[mode.name] || { seen: [], recent: [] };
+    if (mode.contentPool.every(r => entry.seen.includes(r.slide))) entry.seen = [];
+    if (!entry.seen.includes(round.slide)) entry.seen.push(round.slide);
+    entry.recent = entry.recent.concat(round.slide).slice(-MIN_BEFORE_REPEAT);
+    all[mode.name] = entry;
+    try { localStorage.setItem(LS_SEEN_GRIDS, JSON.stringify(all)); } catch (e) { /* storage blocked */ }
   }
 
   function pickQuestionCell(round) {
@@ -1665,6 +1795,11 @@
     appState.round = round || pickRound(mode);
     appState.question = question || pickQuestionCell(appState.round);
 
+    const beginStudy = () => {
+      markRoundSeen(mode, appState.round);
+      runStudyTimer(mode.studyTimeSeconds);
+    };
+
     document.getElementById("study-mode-badge").textContent = mode.label;
     renderGrid(mode, appState.round);
 
@@ -1679,7 +1814,7 @@
     whenImagesReady(document.querySelectorAll("#study-grid img")).then(() => {
       if (token !== appState.roundToken || appState.screen !== "screen-study") return;
       if (!requireReady) {
-        runStudyTimer(mode.studyTimeSeconds);
+        beginStudy();
         return;
       }
       overlay.classList.add("visible");
@@ -1689,7 +1824,7 @@
         readyBtn.onclick = null;
         overlay.classList.remove("visible");
         grid.classList.remove("blurred");
-        runStudyTimer(mode.studyTimeSeconds);
+        beginStudy();
       };
       readyBtn.focus();
     });

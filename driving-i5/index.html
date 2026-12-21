@@ -92,7 +92,7 @@
       <li><b>DON'T</b> rear-end anything</li>
       <li><b>MOVE OVER</b> for speeders</li>
       <li><b>AVOID</b> accidents ahead</li>
-      <li><b>90+ MPH</b> = cops</li>
+      <li><b>COPS</b> every 0.35 mi: pass at 90 or less</li>
     </ul>
     <button id="startBtn" class="btn">START</button>
     <a href="../index.html" class="btn alt" style="text-decoration:none;text-align:center;font-size:.75em">&larr; MEMORY GAME</a>
@@ -130,8 +130,9 @@ const PX = 10;                  // screen pixels per yard
 const PLAYER_Y = 540;           // where the player's car sits on screen
 const MPH = 1760 / 3600;        // yards per second per 1 mph
 const TOP_SPEED = 120;
-const SPEEDING = 90;            // above this the cop warnings start
-const WARN_YD = 200;            // yards between each warning stage (radar, then police ahead)
+const SPEEDING = 90;            // pass a cop above this and you are busted
+const COP_EVERY_MI = 0.35;      // a cop is parked on the shoulder this often
+const COP_SPAWN_YD = 260;       // yards ahead of the player where the next cop is placed (off screen)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
 const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
 const FAST_START = 105;         // black-car speed (mph) in mile 0
@@ -307,7 +308,7 @@ sg.imageSmoothingEnabled = false;
 
 let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
-let P, vehicles, sleep, miles, coffeeCd, speedStage, stageYd, police, toastMsg, toastT;
+let P, vehicles, sleep, miles, coffeeCd, police, copMi;
 let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
 let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
@@ -316,7 +317,7 @@ function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:6
 
 function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
-  speedStage = 0; stageYd = 0; police = null; toastMsg = ''; toastT = 0;
+  police = null; copMi = COP_EVERY_MI;
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
   msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
@@ -606,7 +607,6 @@ function makeAccident(fromCar) {
 /* ================================================================
    GAME LOOP
    ================================================================ */
-function toast(msg) { toastMsg = msg; toastT = 2.2; }
 const BANNER_SECS = 4;
 function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 
@@ -721,8 +721,9 @@ function update(dt) {
       makeAccident(v); vehicles = vehicles.filter(o => o !== v); break;
     }
   }
-  vehicles = vehicles.filter(v => { const r = v.pos - P.pos; return v.type === 'police' ? true : v.type === 'fast' ? r < 260 : v.type === 'accident' ? r > -110 : (r < 230 && r > -110); });
+  vehicles = vehicles.filter(v => { const r = v.pos - P.pos; return v.type === 'police' ? r > -110 : v.type === 'fast' ? r < 260 : v.type === 'accident' ? r > -110 : (r < 230 && r > -110); });
   if (accident && !vehicles.includes(accident)) accident = null;
+  if (police && !vehicles.includes(police)) police = null;
 
   // collisions
   for (const v of vehicles) {
@@ -738,24 +739,16 @@ function update(dt) {
     }
   }
 
-  // speeding -> cops
-  if (P.speed > SPEEDING) {
-    if (speedStage === 0) { speedStage = 1; stageYd = 0; }
-    stageYd += P.speed * MPH * dt;
-    if (speedStage === 1 && stageYd >= WARN_YD) { speedStage = 2; stageYd = 0; }
-    else if (speedStage === 2 && stageYd >= WARN_YD) {
-      speedStage = 3; stageYd = 0;
-      police = { type:'police', pos:P.pos + 260, speed:0, x:POLICE_X, len:8, w:34, lane:3, laneTarget:3 };
-      vehicles.push(police);
-    }
-  } else if (speedStage < 3) { speedStage = 0; stageYd = 0; }
-  if (speedStage === 3 && police && police.pos < P.pos) {
+  // speed traps: a cop on the shoulder every COP_EVERY_MI
+  if (!police && (copMi - miles) * 1760 <= COP_SPAWN_YD) {
+    police = { type:'police', pos:P.pos + (copMi - miles) * 1760, speed:0, x:POLICE_X, len:8, w:34, lane:3, laneTarget:3 };
+    vehicles.push(police); copMi += COP_EVERY_MI;
+  }
+  if (police && !police.passed && police.pos < P.pos) {
+    police.passed = true;
     if (P.speed > SPEEDING) return end('The cop clocked you at ' + Math.round(P.speed) + ' mph.', true);
-    vehicles = vehicles.filter(v => v !== police); police = null; speedStage = 0; stageYd = 0;
-    toast('PHEW! COP LET YOU GO');
   }
 
-  if (toastT > 0) toastT -= dt;
   if (bannerT > 0) bannerT -= dt;
   for (const f of floaters) f.t += dt;
   floaters = floaters.filter(f => f.t < 1.2);
@@ -977,11 +970,18 @@ function renderHUD() {
   hg.fillStyle = '#222'; hg.fillRect(308, 58, 60, 5);
   hg.fillStyle = over ? '#ff3a2a' : '#4ade80'; hg.fillRect(308, 58, 60 * (P.speed / TOP_SPEED), 5);
 
-  if (effBrake) txt(hg, effHard ? 'HARD BRAKE' : 'BRAKING', 380, 90, 9, '#ff5a4a', 'right');
+  if (effBrake) txt(hg, effHard ? 'HARD BRAKE' : 'BRAKING', 368, 90, 9, '#ff5a4a', 'right');
   if (P.speed < CRASH_BELOW && Math.floor(t * 3) % 2 === 0) txt(hg, 'TOO SLOW!', 10, 86, 9, '#ff5a4a');
 
+  // speed limit sign (above the sleep meter)
+  rrect(hg, 376, 78, 40, 56, 5); hg.fillStyle = '#fff'; hg.fill();
+  rrect(hg, 378.5, 80.5, 35, 51, 3); hg.lineWidth = 2; hg.strokeStyle = '#000'; hg.stroke();
+  hg.fillStyle = '#000'; hg.textAlign = 'center';
+  hg.font = 'bold 9px Arial, sans-serif'; hg.fillText('SPEED', 396, 92); hg.fillText('LIMIT', 396, 102);
+  hg.font = 'bold 27px Arial, sans-serif'; hg.fillText('80', 396, 127);
+
   // sleep meter (right edge)
-  const mx = 398, my = 124, mw = 16, mh = 340;
+  const mx = 398, my = 168, mw = 16, mh = 296;
   const col = sleep > 50 ? '#4ade80' : sleep > DROWSY_AT ? '#ffd23a' : (Math.floor(t * 4) % 2 ? '#ff3a2a' : '#a01810');
   hg.fillStyle = K; hg.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
   hg.fillStyle = '#2a2a33'; hg.fillRect(mx, my, mw, mh);
@@ -997,17 +997,6 @@ function renderHUD() {
   // warnings
   let wy = 100;
   const fl = Math.floor(t * 3) % 2 === 0;
-  if (speedStage > 0) {
-    let l1 = 'SLOW DOWN', l2 = '';
-    if (speedStage === 1) l2 = 'COP RADAR IN ' + Math.max(0, Math.ceil((WARN_YD - stageYd) / 10) * 10) + ' YD';
-    else if (speedStage === 2) { l1 = 'SLOW DOWN'; l2 = 'POLICE AHEAD  ' + Math.max(0, Math.ceil((WARN_YD - stageYd) / 10) * 10) + ' YD'; }
-    else if (police) l2 = 'POLICE ' + Math.max(0, dist10((police.pos - P.pos))) + ' YD';
-    hg.fillStyle = fl ? 'rgba(210,20,20,.92)' : 'rgba(255,200,0,.92)'; rrect(hg, 40, wy, 300, speedStage > 1 ? 64 : 52, 6); hg.fill();
-    txt(hg, speedStage === 2 ? 'SLOW DOWN, POLICE AHEAD' : l1, 190, wy + 24, speedStage === 2 ? 13 : 20, fl ? '#fff' : '#000', 'center', fl ? '#000' : 'rgba(0,0,0,0)');
-    if (l2) txt(hg, l2, 190, wy + (speedStage === 2 ? 50 : 42), 9, fl ? '#fff' : '#000', 'center', fl ? '#000' : 'rgba(0,0,0,0)');
-    wy += speedStage > 1 ? 76 : 64;
-  }
-
   // accident ahead banner
   if (accident) {
     const rel = accident.pos - P.pos, ln = accident.lane;
@@ -1023,9 +1012,7 @@ function renderHUD() {
     }
   }
 
-  // fast cars: banner + speech bubbles
-  let nearest = null;
-  for (const v of vehicles) if (v.type === 'fast' && v.pos < P.pos) { if (!nearest || v.pos > nearest.pos) nearest = v; }
+  // fast cars: distance bubbles
   for (const v of vehicles) {
     if (v.type !== 'fast') continue;
     const rel = P.pos - v.pos;
@@ -1034,21 +1021,8 @@ function renderHUD() {
     const a = clamp((rel - 20) / 6, 0, 1);
     if (a > 0 && rel < 520) bubble(v.x, dist10(rel) + ' YD', hot && fl, a);
   }
-  if (nearest) {
-    const rel = P.pos - nearest.pos, ln = clamp(Math.round(nearest.lane), 0, 2), pl = Math.round(P.laneTarget);
-    if (rel > 16) {
-      let adv = '';
-      if (ln === pl) adv = ln === 0 ? 'MOVE RIGHT!' : ln === 2 ? 'MOVE LEFT!' : 'MOVE LEFT OR RIGHT!';
-      hg.fillStyle = 'rgba(10,12,20,.85)'; rrect(hg, 24, wy, 316, adv ? 66 : 44, 6); hg.fill();
-      txt(hg, 'CAR APPROACHING ' + LANE_NAMES[ln] + ' LANE', 182, wy + 20, 9, '#fff', 'center');
-      if (adv) txt(hg, adv, 182, wy + 50, 15, fl ? '#ff5a4a' : '#ffd23a', 'center');
-      else txt(hg, dist10(rel) + ' YD', 182, wy + 37, 8, '#9aa0b8', 'center', 'rgba(0,0,0,0)');
-    }
-  }
-
-  // drowsy hint + toast + floaters
+  // drowsy hint + floaters
   if (sleep < DROWSY_AT && Math.floor(t * 2.5) % 2 === 0) txt(hg, 'DROWSY! COFFEE >', 270, 668, 9, '#ff5a4a', 'right');
-  if (toastT > 0) txt(hg, toastMsg, 190, 360, 11, '#fff', 'center');
   if (bannerT > 0 && bannerLines) {                                  // dusk / night message
     hg.save(); hg.globalAlpha = clamp(Math.min((BANNER_SECS - bannerT) / 0.3, bannerT / 0.6), 0, 1);
     rrect(hg, 30, 280, 330, 76, 8); hg.fillStyle = 'rgba(10,12,24,.88)'; hg.fill();
@@ -1057,7 +1031,7 @@ function renderHUD() {
     txt(hg, bannerLines[1], 195, 338, 11, '#f6c90e', 'center');
     hg.restore();
   }
-  for (const f of floaters) txt(hg, f.txt, 380 - f.t * 10, 120 - f.t * 30, 11, '#4ade80', 'right');
+  for (const f of floaters) txt(hg, f.txt, 364 - f.t * 10, 120 - f.t * 30, 11, '#4ade80', 'right');
 }
 
 function renderMenuHUD() { hg.clearRect(0, 0, W, H); }
@@ -1108,7 +1082,7 @@ $('menuBtn').onclick = showMenu;
 
 requestAnimationFrame(frame);
 
-window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, speedStage, stageYd, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, set stage(v){ speedStage=v; }, phaseAt, lightAt, drinkCoffee };
+window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, police, copMi, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, phaseAt, lightAt, drinkCoffee };
 })();
 </script>
 </body>

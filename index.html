@@ -958,6 +958,9 @@
     {"slide":28,"cells":[{"r":0,"c":0,"type":"photo","value":"pr-medium15-r0c0.jpg"},{"r":0,"c":1,"type":"text","value":"4"},{"r":1,"c":0,"type":"photo","value":"pr-medium15-r1c0.jpg"},{"r":1,"c":1,"type":"text","value":"toof"},{"r":2,"c":0,"type":"shape","value":{"geom":"wideRect","color":"FF0000"}},{"r":2,"c":1,"type":"photo","value":"pr-medium15-r2c1.jpg"}]}
   );
 
+  // New grids are dealt first (see pickRound). The first 13 Medium grids are the older ones.
+  ROUNDS.medium.slice(13).forEach(round => { round.isNew = true; });
+
   // ===================== SECTION B2: MODES CONFIG =====================
 
   const MODES = {
@@ -1749,7 +1752,9 @@
   // held back so the end of one pass can't show up again right at the start of the next.
   const MIN_BEFORE_REPEAT = 5;
   const LS_SEEN_GRIDS = "dlam.seenGrids";
-  let seenGrids = null; // { modeName: { seen: [slide...], recent: [slide...] } }
+  // Grids marked isNew come first, in random order, until the player has seen each of them once.
+  // "introduced" remembers those and is never reset, so later passes mix new and old grids together.
+  let seenGrids = null; // { modeName: { seen: [slide...], recent: [slide...], introduced: [slide...] } }
 
   function loadSeenGrids() {
     if (!seenGrids) {
@@ -1766,7 +1771,8 @@
     const held = Math.min(MIN_BEFORE_REPEAT, pool.length - 1);
     const recent = held > 0 ? entry.recent.slice(-held) : [];
     const rested = unseen.filter(r => !recent.includes(r.slide));
-    const choices = rested.length ? rested : unseen;
+    const fresh = unseen.filter(r => r.isNew && !(entry.introduced || []).includes(r.slide));
+    const choices = fresh.length ? fresh : rested.length ? rested : unseen;
     return choices[Math.floor(Math.random() * choices.length)];
   }
 
@@ -1778,6 +1784,9 @@
     if (mode.contentPool.every(r => entry.seen.includes(r.slide))) entry.seen = [];
     if (!entry.seen.includes(round.slide)) entry.seen.push(round.slide);
     entry.recent = entry.recent.concat(round.slide).slice(-MIN_BEFORE_REPEAT);
+    if (round.isNew && !(entry.introduced || []).includes(round.slide)) {
+      entry.introduced = (entry.introduced || []).concat(round.slide);
+    }
     all[mode.name] = entry;
     try { localStorage.setItem(LS_SEEN_GRIDS, JSON.stringify(all)); } catch (e) { /* storage blocked */ }
   }

@@ -1296,6 +1296,28 @@
         {"r":3,"c":2,"type":"photo","value":"daily14-r3c2.png"},
         {"r":3,"c":3,"type":"photo","value":"daily14-r3c3.png"}
       ]
+    },
+    {
+      id: "2026-12-24",
+      until: "2026-12-25T00:01:00-08:00",
+      cells: [
+        {"r":0,"c":0,"type":"photo","value":"daily15-r0c0.png"},
+        {"r":0,"c":1,"type":"text","value":"24"},
+        {"r":0,"c":2,"type":"photo","value":"daily15-r0c2.png"},
+        {"r":0,"c":3,"type":"photo","value":"daily15-r0c3.png"},
+        {"r":1,"c":0,"type":"photo","value":"daily15-r1c0.png"},
+        {"r":1,"c":1,"type":"photo","value":"daily15-r1c1.png"},
+        {"r":1,"c":2,"type":"photo","value":"daily15-r1c2.png"},
+        {"r":1,"c":3,"type":"photo","value":"daily15-r1c3.png"},
+        {"r":2,"c":0,"type":"shape","value":{"geom":"cube","color":"F3F3F3"}},
+        {"r":2,"c":1,"type":"shape","value":{"geom":"cube","color":"38761D"}},
+        {"r":2,"c":2,"type":"shape","value":{"geom":"cube","color":"FF0000"}},
+        {"r":2,"c":3,"type":"shape","value":{"geom":"cube","color":"FFFF00"}},
+        {"r":3,"c":0,"type":"photo","value":"daily15-r3c0.png"},
+        {"r":3,"c":1,"type":"photo","value":"daily15-r3c1.png"},
+        {"r":3,"c":2,"type":"photo","value":"daily15-r3c2.png"},
+        {"r":3,"c":3,"type":"photo","value":"daily15-r3c3.png"}
+      ]
     }
   ];
   const DAILY_STUDY_SECONDS = 15;
@@ -1389,7 +1411,7 @@
         <ellipse cx="50" cy="18" rx="28" ry="12" fill="${hex(color)}"/>
         <ellipse cx="50" cy="18" rx="28" ry="12" fill="#fff" opacity="0.4"/>
       </svg>`,
-    cube: (color) => `<svg viewBox="0 0 100 100">
+    cube: (color) => `<svg viewBox="0 0 100 100"${String(color).toUpperCase() === "F3F3F3" ? ' stroke="#595959" stroke-width="1.5" stroke-linejoin="round"' : ""}>
         <polygon points="30,20 70,20 70,60 30,60" fill="${hex(color)}" opacity="0.9"/>
         <polygon points="30,20 50,5 90,5 70,20" fill="${hex(color)}" opacity="0.6"/>
         <polygon points="70,20 90,5 90,45 70,60" fill="${hex(color)}" opacity="0.75"/>

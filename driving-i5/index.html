@@ -182,6 +182,9 @@ const BRAKE_MULT = 2.5;         // braking slows you 2.5x faster than coasting
 /* Game balance (traffic per minute, starting sleep drain %/sec (+DRAIN_PER_MILE each mile), coffee boost %, drowsy input lag in sec) */
 const cfg = { semi: 7, car: 12, fast: 2.5, drain: 1.2, coffee: 35, delay: 0.30 };
 
+// Test mode: open with ?mile=6 (any mile) to start there. Test runs are never saved or posted.
+const TEST_MILE = (() => { const v = parseFloat(new URLSearchParams(location.search).get('mile')); return Number.isFinite(v) && v >= 0 ? v : null; })();
+
 const $ = id => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -617,7 +620,7 @@ function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 function end(msg, busted) {
   if (mode !== 'play') return;
   mode = 'over'; overReason = msg; shake = busted ? 0 : 0.5;
-  if (miles > best) { best = miles; try { localStorage.setItem('i5best', String(best)); } catch (e) {} }
+  if (TEST_MILE === null && miles > best) { best = miles; try { localStorage.setItem('i5best', String(best)); } catch (e) {} }
   $('coffee').classList.add('hidden'); $('blur').style.display = 'none';
   const f = $('flash');
   if (busted) { f.className = 'on'; }
@@ -629,7 +632,8 @@ function end(msg, busted) {
     $('overMiles').textContent = miles.toFixed(1);
     $('overBest').textContent = 'BEST ' + best.toFixed(1) + ' MI';
     $('over').classList.remove('hidden');
-    submitRun();
+    if (TEST_MILE === null) submitRun();
+    else { $('lbStatus').textContent = 'TEST MODE: score not saved'; $('shareBtn').classList.add('hidden'); $('nameRow').classList.add('hidden'); }
   }, busted ? 900 : 800);
 }
 
@@ -1095,6 +1099,10 @@ addEventListener('resize', layout); layout();
 
 function startGame() {
   resetGame(); holdId = null;
+  if (TEST_MILE !== null) {
+    miles = TEST_MILE; copMi = miles + COP_EVERY_MI;        // no police car left over from the skipped miles
+    if (phaseAt(copMi) === 'dawn') copMi = DAWN_END;
+  }
   mode = 'play';
   ['menu', 'over'].forEach(id => $(id).classList.add('hidden'));
   $('flash').className = ''; $('coffee').classList.remove('hidden');

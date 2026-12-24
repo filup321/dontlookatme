@@ -131,7 +131,9 @@ const PLAYER_Y = 540;           // where the player's car sits on screen
 const MPH = 1760 / 3600;        // yards per second per 1 mph
 const TOP_SPEED = 120;
 const SPEEDING = 90;            // pass a cop above this and you are busted
-const COP_EVERY_MI = 0.35;      // a cop is parked on the shoulder this often
+const COP_EVERY_MI = 0.55;      // gap between cops parked on the shoulder, up to COP_RANDOM_AFTER miles
+const COP_RANDOM_AFTER = 2;     // past this mile the gap is random, drawn from COP_GAPS
+const COP_GAPS = [0.35, 0.55, 0.75];
 const COP_SPAWN_YD = 260;       // yards ahead of the player where the next cop is placed (off screen)
 const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
 const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
@@ -168,10 +170,11 @@ const MIN_SPAWN_GAP = 40;       // yards of clear road needed to spawn behind/ah
 const NEAR_WIN = [-25, 70], NEAR_MAX = 1;      // max vehicles per lane around the screen
 const WIDE_WIN = [-60, 180], WIDE_MAX = 3;     // max vehicles per lane in the wider area
 const NIGHT_WIDE_MAX = 5;                      // night allows denser lanes so the extra semis fit
-// Dusk (miles 8-10) and night (10-15): looks fade in over FADE_MI miles before each change
-const DUSK_START = 8, NIGHT_START = 10, NIGHT_END = 15, FADE_MI = 0.2;
+// Dusk (miles 6-8), night (8-11) and dawn (11-13): looks fade in over FADE_MI miles before each change
+const DUSK_START = 6, NIGHT_START = 8, NIGHT_END = 11, DAWN_END = 13, FADE_MI = 0.2;
 const DUSK_DRAIN_MULT = 1.25;   // dusk: energy drains 25% faster
 const NIGHT_DRAIN_MULT = 1.5;   // night: energy drains 50% faster
+const DAWN_TRAFFIC = 0.2;       // dawn: cars, semis and speeders spawn at 20% of the usual rate (and no cops)
 const NIGHT_COFFEE = 25;        // night: coffee refills this much instead of cfg.coffee
 const COAST_DECEL = 7;          // mph/sec lost when you let off the gas
 const BRAKE_MULT = 2.5;         // braking slows you 2.5x faster than coasting
@@ -186,14 +189,15 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 const laneX = i => ROAD_L + LANE_W * (i + 0.5);
 const LANE_NAMES = ['LEFT', 'MIDDLE', 'RIGHT'];
 const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-// Rules phase from miles driven: 'day' | 'dusk' | 'night'
-function phaseAt(m) { return m >= DUSK_START && m < NIGHT_START ? 'dusk' : m >= NIGHT_START && m < NIGHT_END ? 'night' : 'day'; }
+// Rules phase from miles driven: 'day' | 'dusk' | 'night' | 'dawn'
+function phaseAt(m) { return m >= DUSK_START && m < NIGHT_START ? 'dusk' : m >= NIGHT_START && m < NIGHT_END ? 'night' : m >= NIGHT_END && m < DAWN_END ? 'dawn' : 'day'; }
 // How much of each look to draw (0-1). Fades start FADE_MI miles before each change.
 function lightAt(m) {
   const toDusk = smooth((m - (DUSK_START - FADE_MI)) / FADE_MI);
   const toNight = smooth((m - (NIGHT_START - FADE_MI)) / FADE_MI);
   const toDay = smooth((m - (NIGHT_END - FADE_MI)) / FADE_MI);
-  return { dusk: toDusk * (1 - toNight), night: toNight * (1 - toDay) };
+  const dawnOver = smooth((m - (DAWN_END - FADE_MI)) / FADE_MI);
+  return { dusk: toDusk * (1 - toNight), night: toNight * (1 - toDay), dawn: toDay * (1 - dawnOver) };
 }
 
 /* ================================================================
@@ -308,7 +312,7 @@ sg.imageSmoothingEnabled = false;
 
 let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
-let P, vehicles, sleep, miles, coffeeCd, police, copMi;
+let P, vehicles, sleep, miles, coffeeCd, police, copMi, copBag;
 let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
 let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
@@ -317,7 +321,7 @@ function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:6
 
 function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
-  police = null; copMi = COP_EVERY_MI;
+  police = null; copMi = COP_EVERY_MI; copBag = [];
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
   msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
@@ -660,6 +664,14 @@ async function submitRun() {
   st.textContent = r === 'saved' ? 'New personal best saved for ' + name + '!' : r === 'not-better' ? 'Not your best (' + name + ').' : r === 'denied' ? 'Leaderboard refused the score (rules need updating).' : "Couldn't reach the leaderboard.";
 }
 
+// Miles from the cop at `from` to the next one. Past COP_RANDOM_AFTER the gaps come from a shuffled
+// "bag": each of COP_GAPS is used once, in random order, then the bag refills.
+function copGap(from) {
+  if (from + COP_EVERY_MI <= COP_RANDOM_AFTER) return COP_EVERY_MI;
+  if (!copBag.length) copBag = COP_GAPS.slice();
+  return copBag.splice(Math.floor(Math.random() * copBag.length), 1)[0];
+}
+
 function update(dt) {
   while (queue.length && queue[0].at <= t) queue.shift().fn();
   const dz = drowsy(), dm = dz ? 0.75 : 1;
@@ -688,8 +700,8 @@ function update(dt) {
 
   // spawning
   const nightMult = ph === 'night' ? 2 : 1, maxFast = ph === 'night' ? 3 : 2;   // night: 2x semis and speeders
-  const tm = trafficMult(miles);
-  acc.semi += cfg.semi * nightMult * tm / 60 * dt; acc.car += cfg.car * tm / 60 * dt; acc.fast += cfg.fast * nightMult / 60 * dt;
+  const tm = trafficMult(miles), quiet = ph === 'dawn' ? DAWN_TRAFFIC : 1;
+  acc.semi += cfg.semi * nightMult * quiet * tm / 60 * dt; acc.car += cfg.car * quiet * tm / 60 * dt; acc.fast += cfg.fast * nightMult * quiet / 60 * dt;
   for (const type of ['semi', 'car', 'fast']) {
     if (acc[type] >= 1) {
       if (type === 'fast') {
@@ -739,10 +751,11 @@ function update(dt) {
     }
   }
 
-  // speed traps: a cop on the shoulder every COP_EVERY_MI
+  // speed traps: cops on the shoulder, spaced by copGap()
   if (!police && (copMi - miles) * 1760 <= COP_SPAWN_YD) {
     police = { type:'police', pos:P.pos + (copMi - miles) * 1760, speed:0, x:POLICE_X, len:8, w:34, lane:3, laneTarget:3 };
-    vehicles.push(police); copMi += COP_EVERY_MI;
+    vehicles.push(police);
+    do copMi += copGap(copMi); while (phaseAt(copMi) === 'dawn');      // no cops at dawn
   }
   if (police && !police.passed && police.pos < P.pos) {
     police.passed = true;
@@ -855,11 +868,11 @@ function renderScene() {
   sg.restore();
 }
 
-/* Dusk / night tint, drawn over the road and cars (not the HUD) */
+/* Dusk / night / dawn tint, drawn over the road and cars (not the HUD) */
 function renderLighting() {
   if (mode === 'menu') return;
-  const { dusk, night } = lightAt(miles);
-  if (dusk < 0.002 && night < 0.002) return;
+  const { dusk, night, dawn } = lightAt(miles);
+  if (dusk < 0.002 && night < 0.002 && dawn < 0.002) return;
   const g = sg;
   g.save();
   if (dusk > 0.002) {
@@ -875,6 +888,19 @@ function renderLighting() {
     const hz = g.createLinearGradient(0, 0, 0, 160);
     hz.addColorStop(0, '#ff5a2e'); hz.addColorStop(0.5, 'rgba(220,60,90,.5)'); hz.addColorStop(1, 'rgba(200,50,90,0)');
     g.fillStyle = hz; g.fillRect(0, 0, W, 160);
+  }
+  if (dawn > 0.002) {
+    // early morning: pale gold ahead fading through pink to cool blue, with a light mist
+    g.globalCompositeOperation = 'multiply'; g.globalAlpha = dawn;
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, '#ffe0b0'); gr.addColorStop(0.3, '#f6cfd0'); gr.addColorStop(0.65, '#cfd6f2'); gr.addColorStop(1, '#b6c6e6');
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'screen'; g.globalAlpha = dawn * 0.35;      // sunrise glow
+    const hz = g.createLinearGradient(0, 0, 0, 220);
+    hz.addColorStop(0, '#ffd27a'); hz.addColorStop(0.5, 'rgba(255,170,150,.5)'); hz.addColorStop(1, 'rgba(255,170,150,0)');
+    g.fillStyle = hz; g.fillRect(0, 0, W, 220);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = dawn * 0.08;
+    g.fillStyle = '#e8edf5'; g.fillRect(0, 0, W, H);                          // mist
   }
   if (night > 0.002) {
     // deep cool shadows: navy / indigo / charcoal

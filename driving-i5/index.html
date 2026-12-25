@@ -134,8 +134,11 @@ const SPEEDING = 90;            // pass a cop above this and you are busted
 const COP_EVERY_MI = 0.55;      // gap between cops parked on the shoulder, up to COP_RANDOM_AFTER miles
 const COP_RANDOM_AFTER = 2;     // past this mile the gap is random, drawn from COP_GAPS
 const COP_GAPS = [0.35, 0.55, 0.75];
+const NIGHT_COP_GAP = 0.82;     // night: miles between cops
 const COP_SPAWN_YD = 260;       // yards ahead of the player where the next cop is placed (off screen)
-const DROWSY_AT = 25;           // % sleepiness below which you get drowsy
+const DROWSY_AT = 25;           // % sleepiness below which you get drowsy (day and dawn)
+const DUSK_DROWSY_AT = 40;      // dusk: drowsy below this instead
+const NIGHT_DROWSY_AT = 60;     // night: drowsy below this instead
 const DRAIN_PER_MILE = 0.1;     // extra sleep drain (%/sec) added for every full mile driven
 const FAST_START = 105;         // black-car speed (mph) in mile 0
 const FAST_PER_MILE = 5;        // black cars get this much faster every full mile
@@ -335,7 +338,8 @@ resetGame();
 /* ================================================================
    INPUT (with drowsy lag)
    ================================================================ */
-const drowsy = () => sleep < DROWSY_AT;
+const drowsyAt = () => { const ph = phaseAt(miles); return ph === 'night' ? NIGHT_DROWSY_AT : ph === 'dusk' ? DUSK_DROWSY_AT : DROWSY_AT; };
+const drowsy = () => sleep < drowsyAt();
 function cmd(fn) {
   const d = drowsy() ? cfg.delay : 0;
   if (d <= 0 && queue.length === 0) { fn(); return; }
@@ -671,6 +675,7 @@ async function submitRun() {
 // Miles from the cop at `from` to the next one. Past COP_RANDOM_AFTER the gaps come from a shuffled
 // "bag": each of COP_GAPS is used once, in random order, then the bag refills.
 function copGap(from) {
+  if (phaseAt(from) === 'night') return NIGHT_COP_GAP;
   if (from + COP_EVERY_MI <= COP_RANDOM_AFTER) return COP_EVERY_MI;
   if (!copBag.length) copBag = COP_GAPS.slice();
   return copBag.splice(Math.floor(Math.random() * copBag.length), 1)[0];
@@ -912,19 +917,8 @@ function renderLighting() {
     const gr = g.createLinearGradient(0, 0, 0, H);
     gr.addColorStop(0, '#2c3566'); gr.addColorStop(0.5, '#3a3f78'); gr.addColorStop(1, '#33374e');
     g.fillStyle = gr; g.fillRect(0, 0, W, H);
-    // moonlight: pale pockets pinned to the road so they scroll past
-    g.globalCompositeOperation = 'screen';
-    const SPACING = 75;
-    for (let k = Math.floor((P.pos - 30) / SPACING); k < (P.pos + 80) / SPACING; k++) {
-      const y = PLAYER_Y - (k * SPACING - P.pos) * PX;
-      const h = Math.abs(Math.sin(k * 12.9898) * 43758.5453) % 1;                 // stable per-patch random
-      const x = ROAD_L + 30 + h * (ROAD_R - ROAD_L - 60), r = 70 + h * 50;
-      const mg = g.createRadialGradient(x, y, 0, x, y, r);
-      mg.addColorStop(0, `rgba(188,212,255,${0.32 * night})`); mg.addColorStop(1, 'rgba(188,212,255,0)');
-      g.fillStyle = mg; g.globalAlpha = 1; g.beginPath(); g.ellipse(x, y, r * 0.7, r, 0, 0, 7); g.fill();
-    }
     // headlights + tail lights: warm, sharp pockets of light
-    g.globalCompositeOperation = 'lighter';
+    g.globalCompositeOperation = 'lighter'; g.globalAlpha = 1;
     const lights = (x, y, hh, beam, wide) => {
       const top = y - hh / 2, bot = y + hh / 2;
       const cg = g.createLinearGradient(0, top, 0, top - beam);
@@ -948,7 +942,16 @@ function renderLighting() {
         g.fillStyle = fg; g.fillRect(v.x - 110, y - 110, 220, 220);
         continue;
       }
-      if (v.type === 'police') continue;
+      if (v.type === 'police') {                                     // red & blue flashers
+        const y = sy(v); if (y < -110 || y > H + 110) continue;
+        const a = Math.floor(t * 6) % 2;
+        const c = a ? '255,25,25' : '30,80,255', lx = v.x + (a ? -8 : 8);      // one side at a time, so the colors don't mix
+        const pg = g.createRadialGradient(lx, y - 1, 0, lx, y - 1, 90);
+        pg.addColorStop(0, `rgba(${c},${0.8 * night})`); pg.addColorStop(1, `rgba(${c},0)`);
+        g.fillStyle = pg; g.fillRect(lx - 90, y - 91, 180, 180);
+        g.fillStyle = `rgba(${c},${night})`; g.fillRect(lx - 6, y - 4, 12, 6);
+        continue;
+      }
       const y = sy(v); if (y < -300 || y > H + 120) continue;
       lights(v.x, y, (v.spr || spr.player).height, v.type === 'fast' ? 220 : 150, v.type === 'fast' ? 54 : 40);
     }
@@ -968,6 +971,18 @@ function bubble(x, label, hot, alpha) {
   rrect(hg, x0 + 3, y + 3, w - 6, h - 6, 8); hg.fillStyle = hot ? '#ff4a3a' : '#fff4c2'; hg.fill();
   hg.imageSmoothingEnabled = false; hg.drawImage(spr.fast, x0 + 8, y + 9, 14, 32);
   txt(hg, label, x0 + 27, y + 30, 10, hot ? '#fff' : '#111', 'left', hot ? '#000' : 'rgba(0,0,0,0)');
+  hg.restore();
+}
+
+function accidentBubble(x, label, hot, alpha) {      // like the speeder bubble, but up top and pointing ahead
+  const w = 96, h = 50, y = 112, x0 = x - w / 2;
+  hg.save(); hg.globalAlpha = alpha;
+  hg.fillStyle = K; hg.beginPath(); hg.moveTo(x - 11, y + 2); hg.lineTo(x + 11, y + 2); hg.lineTo(x, y - 18); hg.fill();
+  rrect(hg, x0, y, w, h, 10); hg.fillStyle = K; hg.fill();
+  hg.fillStyle = hot ? '#ff4a3a' : '#fff4c2'; hg.beginPath(); hg.moveTo(x - 7, y + 4); hg.lineTo(x + 7, y + 4); hg.lineTo(x, y - 11); hg.fill();
+  rrect(hg, x0 + 3, y + 3, w - 6, h - 6, 8); hg.fill();
+  hg.save(); hg.translate(x0 + 18, y + 27); hg.scale(0.6, 0.6); warnSign(hg, 0, 0, 19, false); hg.restore();
+  txt(hg, label, x0 + 31, y + 30, 10, hot ? '#fff' : '#111', 'left', hot ? '#000' : 'rgba(0,0,0,0)');
   hg.restore();
 }
 
@@ -1012,34 +1027,24 @@ function renderHUD() {
 
   // sleep meter (right edge)
   const mx = 398, my = 168, mw = 16, mh = 296;
-  const col = sleep > 50 ? '#4ade80' : sleep > DROWSY_AT ? '#ffd23a' : (Math.floor(t * 4) % 2 ? '#ff3a2a' : '#a01810');
+  const col = sleep > 50 ? '#4ade80' : sleep > drowsyAt() ? '#ffd23a' : (Math.floor(t * 4) % 2 ? '#ff3a2a' : '#a01810');
   hg.fillStyle = K; hg.fillRect(mx - 3, my - 3, mw + 6, mh + 6);
   hg.fillStyle = '#2a2a33'; hg.fillRect(mx, my, mw, mh);
   const fh = mh * sleep / 100; hg.fillStyle = col; hg.fillRect(mx, my + mh - fh, mw, fh);
   hg.fillStyle = 'rgba(255,255,255,.35)'; hg.fillRect(mx + 2, my + mh - fh, 3, fh);
-  hg.fillStyle = '#fff'; hg.fillRect(mx - 5, my + mh * (1 - DROWSY_AT / 100) - 1, mw + 10, 2);
+  hg.fillStyle = '#fff'; hg.fillRect(mx - 5, my + mh * (1 - drowsyAt() / 100) - 1, mw + 10, 2);
   // little eye icon + %
   hg.fillStyle = K; hg.fillRect(mx - 1, my - 28, 18, 12); hg.fillStyle = '#fff'; hg.fillRect(mx + 1, my - 26, 14, 8);
-  hg.fillStyle = sleep < DROWSY_AT ? '#ff3a2a' : '#243c4a'; hg.fillRect(mx + 5, my - 26, 6, 8);
-  if (sleep < DROWSY_AT) { hg.fillStyle = K; hg.fillRect(mx + 1, my - 26, 14, 4); }
+  hg.fillStyle = drowsy() ? '#ff3a2a' : '#243c4a'; hg.fillRect(mx + 5, my - 26, 6, 8);
+  if (drowsy()) { hg.fillStyle = K; hg.fillRect(mx + 1, my - 26, 14, 4); }
   txt(hg, Math.ceil(sleep) + '%', mx + 8, my + mh + 20, 8, '#fff', 'center');
 
   // warnings
-  let wy = 100;
   const fl = Math.floor(t * 3) % 2 === 0;
-  // accident ahead banner
+  // accident ahead: bubble over its lane, fading out as the wreck scrolls up to it
   if (accident) {
-    const rel = accident.pos - P.pos, ln = accident.lane;
-    if (rel > -4) {
-      const inLane = Math.round(P.laneTarget) === ln, h = inLane ? 70 : 50;
-      hg.fillStyle = 'rgba(214,92,8,.94)'; rrect(hg, 24, wy, 316, h, 6); hg.fill();
-      hg.lineWidth = 3; hg.strokeStyle = '#000'; hg.stroke();
-      warnSign(hg, 52, wy + 25, 19, inLane && fl);
-      txt(hg, 'ACCIDENT AHEAD', 200, wy + 22, 12, '#fff', 'center');
-      txt(hg, LANE_NAMES[ln] + ' LANE  ' + Math.max(0, dist10(rel)) + ' YD', 200, wy + 40, 8, '#fff', 'center');
-      if (inLane) txt(hg, ln === 0 ? 'MOVE RIGHT!' : ln === 2 ? 'MOVE LEFT!' : 'MOVE LEFT OR RIGHT!', 200, wy + 61, 11, fl ? '#fff' : '#ffe14a', 'center');
-      wy += h + 12;
-    }
+    const rel = accident.pos - P.pos, a = clamp((230 - sy(accident)) / 60, 0, 1);
+    if (a > 0) accidentBubble(laneX(accident.lane), Math.max(0, dist10(rel)) + ' YD', Math.round(P.laneTarget) === accident.lane && fl, a);
   }
 
   // fast cars: distance bubbles
@@ -1052,7 +1057,7 @@ function renderHUD() {
     if (a > 0 && rel < 520) bubble(v.x, dist10(rel) + ' YD', hot && fl, a);
   }
   // drowsy hint + floaters
-  if (sleep < DROWSY_AT && Math.floor(t * 2.5) % 2 === 0) txt(hg, 'DROWSY! COFFEE >', 270, 668, 9, '#ff5a4a', 'right');
+  if (drowsy() && Math.floor(t * 2.5) % 2 === 0) txt(hg, 'DROWSY! COFFEE >', 270, 668, 9, '#ff5a4a', 'right');
   if (bannerT > 0 && bannerLines) {                                  // dusk / night message
     hg.save(); hg.globalAlpha = clamp(Math.min((BANNER_SECS - bannerT) / 0.3, bannerT / 0.6), 0, 1);
     rrect(hg, 30, 280, 330, 76, 8); hg.fillStyle = 'rgba(10,12,24,.88)'; hg.fill();
@@ -1080,7 +1085,7 @@ function frame(ts) {
   // drowsy blur + coffee button state
   const blur = $('blur');
   if (mode === 'play' && drowsy()) {
-    const b = Math.round(2 + (1 - sleep / DROWSY_AT) * 9);
+    const b = Math.round(2 + (1 - sleep / drowsyAt()) * 9);
     if (blur.dataset.b !== String(b)) { blur.style.setProperty('--b', b + 'px'); blur.dataset.b = String(b); }
     blur.style.display = 'block';
   } else blur.style.display = 'none';

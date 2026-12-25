@@ -908,6 +908,11 @@
     return "text:" + v + (cell.rot ? "@" + cell.rot : "");
   }
 
+  // Identity for drag-and-drop: like itemId, but a red "Ho" and a green "Ho" are different tiles.
+  function placeId(cell) {
+    return itemId(cell) + (cell.type === "text" && cell.color ? "#" + cell.color : "");
+  }
+
   // Color names for shapes, keyed by hex. A shape accepts its shape name, its color, or both ("purple heart").
   // The first name is the one shown on the "Incorrect" screen.
   const SHAPE_COLOR_NAMES = {
@@ -1317,6 +1322,28 @@
         {"r":3,"c":1,"type":"photo","value":"daily15-r3c1.png"},
         {"r":3,"c":2,"type":"photo","value":"daily15-r3c2.png"},
         {"r":3,"c":3,"type":"photo","value":"daily15-r3c3.png"}
+      ]
+    },
+    {
+      id: "2026-12-25",
+      until: "2026-12-26T00:01:00-08:00",
+      cells: [
+        {"r":0,"c":0,"type":"photo","value":"daily16-r0c0.png"},
+        {"r":0,"c":1,"type":"text","value":"25"},
+        {"r":0,"c":2,"type":"photo","value":"daily16-r0c2.png"},
+        {"r":0,"c":3,"type":"photo","value":"daily16-r0c3.png"},
+        {"r":1,"c":0,"type":"photo","value":"daily16-r1c0.png"},
+        {"r":1,"c":1,"type":"photo","value":"daily16-r1c1.png"},
+        {"r":1,"c":2,"type":"photo","value":"daily16-r1c2.png"},
+        {"r":1,"c":3,"type":"photo","value":"daily16-r1c3.png"},
+        {"r":2,"c":0,"type":"photo","value":"daily16-r2c0.png"},
+        {"r":2,"c":1,"type":"photo","value":"daily16-r2c1.png"},
+        {"r":2,"c":2,"type":"photo","value":"daily16-r2c2.png"},
+        {"r":2,"c":3,"type":"photo","value":"daily16-r2c3.png"},
+        {"r":3,"c":0,"type":"text","value":"Ho"},
+        {"r":3,"c":1,"type":"text","value":"Ho","color":"FF0000"},
+        {"r":3,"c":2,"type":"text","value":"Ho","color":"38761D"},
+        {"r":3,"c":3,"type":"text","value":"!!!"}
       ]
     }
   ];
@@ -2135,7 +2162,7 @@
         const el = document.createElement("div");
         if (cell) {
           el.className = "cell zone";
-          const zone = { el, expectedId: itemId(cell), item: null, locked: false };
+          const zone = { el, expectedId: placeId(cell), item: null, locked: false };
           el.addEventListener("click", () => onZoneClick(zone));
           arrange.zones.push(zone);
         } else {
@@ -2157,7 +2184,7 @@
       const el = document.createElement("div");
       el.className = "cell tile";
       el.innerHTML = renderCellContent(cell);
-      const item = { cell, id: itemId(cell), el, slot, zone: null };
+      const item = { cell, id: placeId(cell), el, slot, zone: null };
       el.addEventListener("pointerdown", (e) => onTilePointerDown(e, item));
       slot.appendChild(el);
       tray.appendChild(slot);

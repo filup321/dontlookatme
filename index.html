@@ -904,7 +904,7 @@
   function itemId(cell) {
     const v = cell.value;
     if (cell.type === "photo") return v;
-    if (cell.type === "shape") return v.geom + ":" + v.color;
+    if (cell.type === "shape") return v.geom + ":" + v.color + (cell.rot ? "@" + cell.rot : "");
     return "text:" + v + (cell.rot ? "@" + cell.rot : "");
   }
 
@@ -989,7 +989,7 @@
   // ---- Daily Recall: one hand-made 4x4 grid per day, one try, no hints ----
   // To add a day: copy an entry, change id/until/cells, and put its pictures in assets/images/.
   // Text cells can carry a "color" (hex, no #) to match colored numbers/letters on the slide.
-  // Text cells can also carry "rot" (degrees, e.g. 180 for upside down); an upside-down 5 is a different item from a normal 5.
+  // Text and shape cells can also carry "rot" (degrees, e.g. 180 for upside down); an upside-down 5 is a different item from a normal 5.
   // Each grid is playable from the previous grid's "until" (or immediately, for the first one) up to its own "until".
   // "until" is written with an explicit Pacific offset: -08:00 in winter (PST), -07:00 in summer (PDT).
   const DAILY_GRIDS = [
@@ -1345,6 +1345,28 @@
         {"r":3,"c":2,"type":"text","value":"Ho","color":"38761D"},
         {"r":3,"c":3,"type":"text","value":"!!!"}
       ]
+    },
+    {
+      id: "2026-12-26",
+      until: "2026-12-27T00:01:00-08:00",
+      cells: [
+        {"r":0,"c":0,"type":"photo","value":"daily17-r0c0.png"},
+        {"r":0,"c":1,"type":"photo","value":"daily17-r0c1.png"},
+        {"r":0,"c":2,"type":"photo","value":"daily17-r0c2.png"},
+        {"r":0,"c":3,"type":"photo","value":"daily17-r0c3.png"},
+        {"r":1,"c":0,"type":"photo","value":"daily17-r1c0.png"},
+        {"r":1,"c":1,"type":"photo","value":"daily17-r1c1.png"},
+        {"r":1,"c":2,"type":"photo","value":"daily17-r1c2.png"},
+        {"r":1,"c":3,"type":"photo","value":"daily17-r1c3.png"},
+        {"r":2,"c":0,"type":"photo","value":"daily17-r2c0.png"},
+        {"r":2,"c":1,"type":"photo","value":"daily17-r2c1.png"},
+        {"r":2,"c":2,"type":"shape","value":{"geom":"rightArrow","color":"000000"}},
+        {"r":2,"c":3,"type":"shape","value":{"geom":"rightArrow","color":"000000"},"rot":90},
+        {"r":3,"c":0,"type":"photo","value":"daily17-r3c0.png"},
+        {"r":3,"c":1,"type":"photo","value":"daily17-r3c1.png"},
+        {"r":3,"c":2,"type":"shape","value":{"geom":"rightArrow","color":"000000"},"rot":180},
+        {"r":3,"c":3,"type":"shape","value":{"geom":"mathPlus","color":"000000"}}
+      ]
     }
   ];
   const DAILY_STUDY_SECONDS = 15;
@@ -1464,7 +1486,9 @@
     }
     if (cell.type === "shape") {
       const renderer = SHAPES[cell.value.geom];
-      return renderer ? renderer(cell.value.color) : "";
+      if (!renderer) return "";
+      const svg = renderer(cell.value.color);
+      return cell.rot ? svg.replace("<svg", `<svg style="transform:rotate(${Number(cell.rot)}deg)"`) : svg;
     }
     return "";
   }

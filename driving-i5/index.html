@@ -57,14 +57,15 @@
   /* select vehicle screen */
   #select { top:6em; padding:1.6em 1.2em; }
   #cars { display:grid; grid-template-columns:1fr 1fr; gap:.8em; }
-  .car { display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:.6em; min-width:0;
+  .car { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:.6em; min-width:0;
     padding:.8em .4em; font:inherit; font-size:1em; color:#fff; background:#3a3f55; border:.25em solid var(--yellow); cursor:pointer; }
   .car img { height:8.4em; max-width:100%; object-fit:contain; image-rendering:pixelated; pointer-events:none; }
   .car span { font-size:.6em; line-height:1.5; }
   .car.picked { background:#5a6085; box-shadow:0 0 0 .25em #fff; }
-  .car:disabled { cursor:default; border-color:#444a5e; background:#1c1f2b; }
-  .car:disabled img { opacity:.4; filter:grayscale(1); }
-  .car:disabled span { color:#9aa0b8; }
+  .car:disabled { cursor:default; border-color:#444a5e; background:#2b2f40; }
+  .car:disabled img { opacity:.65; }
+  .car:disabled span { color:#b4b9cc; }
+  .car svg { position:absolute; top:.5em; right:.5em; width:1.6em; height:1.8em; }
   .row { margin:.9em 0; font-size:.8em; }
   .row label { display:flex; justify-content:space-between; margin-bottom:.4em; }
   .row label b { color:var(--yellow); font-weight:normal; }
@@ -1164,6 +1165,7 @@ function layout() {
 }
 addEventListener('resize', layout); layout();
 
+const LOCK_ICON = '<svg viewBox="0 0 8 9" shape-rendering="crispEdges" aria-hidden="true"><path fill="#f6c90e" d="M2 0h4v1h1v3h1v5H0V4h1V1h1zM2 1v3h4V1z"/><path fill="#0b0b10" d="M3 5h2v2H3z"/></svg>';
 function showSelect() {
   const box = $('cars'); box.textContent = '';
   for (const c of VEHICLES) {
@@ -1172,6 +1174,7 @@ function showSelect() {
     img.src = c.file || spr.player.toDataURL(); img.alt = c.name;
     label.textContent = open ? c.name : 'UNLOCKED AT MILE ' + c.mile;
     b.append(img, label);
+    if (!open) b.insertAdjacentHTML('beforeend', LOCK_ICON);
     b.onclick = () => {
       car = c;
       try { localStorage.setItem('i5car', c.id); } catch (e) {}

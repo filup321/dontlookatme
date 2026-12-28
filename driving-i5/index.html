@@ -54,6 +54,17 @@
   #over .big { font-size:2.3em; margin:.2em 0 .5em; color:#ff5a4a; text-shadow:.12em .12em 0 #000; }
   #over.busted .big { animation:txt .5s steps(1) infinite; }
   @keyframes txt { 0%{color:#4a7bff} 50%{color:#ff4a4a} }
+  /* select vehicle screen */
+  #select { top:6em; padding:1.6em 1.2em; }
+  #cars { display:grid; grid-template-columns:1fr 1fr; gap:.8em; }
+  .car { display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:.6em; min-width:0;
+    padding:.8em .4em; font:inherit; font-size:1em; color:#fff; background:#3a3f55; border:.25em solid var(--yellow); cursor:pointer; }
+  .car img { height:8.4em; max-width:100%; object-fit:contain; image-rendering:pixelated; pointer-events:none; }
+  .car span { font-size:.6em; line-height:1.5; }
+  .car.picked { background:#5a6085; box-shadow:0 0 0 .25em #fff; }
+  .car:disabled { cursor:default; border-color:#444a5e; background:#1c1f2b; }
+  .car:disabled img { opacity:.4; filter:grayscale(1); }
+  .car:disabled span { color:#9aa0b8; }
   .row { margin:.9em 0; font-size:.8em; }
   .row label { display:flex; justify-content:space-between; margin-bottom:.4em; }
   .row label b { color:var(--yellow); font-weight:normal; }
@@ -97,6 +108,12 @@
     <button id="startBtn" class="btn">START</button>
     <a href="../index.html" class="btn alt" style="text-decoration:none;text-align:center;font-size:.75em">&larr; MEMORY GAME</a>
     <p style="font-size:.55em;opacity:.7;margin-top:1.4em">Desktop: SPACE gas, &darr; brake, &larr;/&rarr; steer, C coffee</p>
+  </div>
+
+  <div id="select" class="panel ui hidden">
+    <h2>SELECT VEHICLE</h2>
+    <div id="cars"></div>
+    <button id="backBtn" class="btn alt">&larr; BACK</button>
   </div>
 
   <div id="over" class="panel ui hidden">
@@ -274,6 +291,22 @@ const spr = {
 };
 
 /* ================================================================
+   PLAYER VEHICLES  (unlocked by the farthest mile ever reached)
+   w and len are the crash size; h is the picture's height on screen.
+   ================================================================ */
+const VEHICLES = [
+  { id:'silver',      name:'SILVER CAR',  mile:0,  h:80,  w:34, len:8 },
+  { id:'convertible', name:'CONVERTIBLE', mile:6,  h:80,  w:34, len:8,    file:'car-convertible.png' },
+  { id:'black',       name:'BLACK CAR',   mile:8,  h:84,  w:36, len:8.4,  file:'car-black.png' },
+  { id:'f1',          name:'F1 RACER',    mile:11, h:82,  w:38, len:8,    file:'car-f1.png' },
+  { id:'moto',        name:'MOTORCYCLE',  mile:15, h:64,  w:18, len:6,    file:'car-moto.png' },
+  { id:'semi',        name:'SEMI TRUCK',  mile:20, h:176, w:38, len:17.6, file:'car-semi.png' },
+];
+for (const c of VEHICLES) if (c.file) { c.img = new Image(); c.img.src = c.file; }
+// the silver car stands in if a picture hasn't loaded
+const carImage = c => c.img && c.img.complete && c.img.naturalWidth ? c.img : spr.player;
+
+/* ================================================================
    ROAD TILE  (mottled asphalt, gravel shoulders, yellow/white edge lines)
    ================================================================ */
 const TILE_H = 640;            // multiple of the 160px dash period
@@ -323,7 +356,15 @@ let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0,
 let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
 
-function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:60, w:34, len:8, type:'player' }; }
+let unlocked = best, car = VEHICLES[0], unlockT = 0;     // unlocked = farthest mile that counts toward vehicles
+const isOpen = c => TEST_MILE !== null || c.mile <= unlocked;
+try {
+  unlocked = Math.max(unlocked, parseFloat(localStorage.getItem('i5unlock') || '0') || 0);
+  const id = localStorage.getItem('i5car');
+  car = VEHICLES.find(c => c.id === id && isOpen(c)) || car;
+} catch (e) {}
+
+function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:60, w:car.w, len:car.len, type:'player' }; }
 
 function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
@@ -331,6 +372,7 @@ function resetGame() {
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
   msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
+  unlockT = 0;
   for (let i = 0; i < 6; i++) spawn(i < 2 ? 'semi' : 'car', rnd(30, 150));
 }
 resetGame();
@@ -404,7 +446,12 @@ $('coffee').addEventListener('pointerdown', e => { e.stopPropagation(); e.preven
 window.addEventListener('keydown', e => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
-  if (mode !== 'play') { if (k === 'enter') startGame(); return; }
+  if (mode !== 'play') {
+    if (k !== 'enter' || e.target.closest('button, a')) return;     // a focused button handles Enter itself
+    e.preventDefault();
+    if (mode === 'menu' && $('select').classList.contains('hidden')) showSelect(); else startGame();
+    return;
+  }
   if (k === 'arrowleft' || k === 'a') steer(-1);
   else if (k === 'arrowright' || k === 'd') steer(1);
   else if (k === ' ' || k === 'arrowup' || k === 'w') { e.preventDefault(); holdSrc.key = true; refreshHold(); }
@@ -619,6 +666,7 @@ function makeAccident(fromCar) {
    GAME LOOP
    ================================================================ */
 const BANNER_SECS = 4;
+const UNLOCK_SECS = 2;
 function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 
 function end(msg, busted) {
@@ -706,6 +754,11 @@ function update(dt) {
   P.x = laneX(P.lane);
   P.pos += P.speed * MPH * dt;
   miles += P.speed * dt / 3600;
+  for (const c of VEHICLES) {
+    if (c.mile <= unlocked || miles < c.mile) continue;
+    unlocked = c.mile; unlockT = UNLOCK_SECS;
+    if (TEST_MILE === null) try { localStorage.setItem('i5unlock', String(unlocked)); } catch (e) {}
+  }
 
   // spawning
   const nightMult = ph === 'night' ? 2 : 1, maxFast = ph === 'night' ? 3 : 2;   // night: 2x semis and speeders
@@ -772,6 +825,7 @@ function update(dt) {
   }
 
   if (bannerT > 0) bannerT -= dt;
+  if (unlockT > 0) unlockT -= dt;
   for (const f of floaters) f.t += dt;
   floaters = floaters.filter(f => f.t < 1.2);
   if (miles >= CITY_MILES) end('You made it to LA! Somehow awake.');
@@ -793,7 +847,7 @@ function rrect(g, x, y, w, h, r) {
 const sy = o => PLAYER_Y - (o.pos - P.pos) * PX;
 
 function drawVehicle(v, isPlayer) {
-  const img = v.spr || spr.player;
+  const img = isPlayer ? carImage(car) : v.spr || spr.player;
   const x = isPlayer ? P.x : v.x, y = isPlayer ? PLAYER_Y : sy(v);
   if (y < -120 || y > H + 120) return;
   sg.save(); sg.translate(x, y); sg.rotate(v.tilt || 0);
@@ -805,7 +859,7 @@ function drawVehicle(v, isPlayer) {
     sg.lineTo(46, -img.height / 2 - 120); sg.lineTo(-46, -img.height / 2 - 120); sg.fill();
   }
   if (isPlayer && effBrake) { sg.fillStyle = effHard ? 'rgba(255,40,30,.6)' : 'rgba(255,40,30,.35)'; sg.fillRect(-20, img.height / 2 - 6, 40, 22); }
-  const imgToDraw = isPlayer ? spr.player : (v.type === 'police' ? spr.police : img);
+  const imgToDraw = v.type === 'police' ? spr.police : img;
   sg.drawImage(imgToDraw, -imgToDraw.width / 2, -imgToDraw.height / 2);
   if (v.type === 'police') {                                      // light bar
     const a = Math.floor(t * 6) % 2;
@@ -955,7 +1009,7 @@ function renderLighting() {
       const y = sy(v); if (y < -300 || y > H + 120) continue;
       lights(v.x, y, (v.spr || spr.player).height, v.type === 'fast' ? 220 : 150, v.type === 'fast' ? 54 : 40);
     }
-    lights(P.x, PLAYER_Y, spr.player.height, 170, 44);
+    lights(P.x, PLAYER_Y, carImage(car).height, 170, 44);
   }
   g.restore();
 }
@@ -963,7 +1017,7 @@ function renderLighting() {
 function dist10(d) { return d > 100 ? Math.round(d / 10) * 10 : Math.round(d / 5) * 5; }
 
 function bubble(x, label, hot, alpha) {
-  const w = 92, h = 50, y = 598, x0 = x - w / 2;
+  const w = 92, h = 50, y = PLAYER_Y + carImage(car).height / 2 + 18, x0 = x - w / 2;   // just below your vehicle
   hg.save(); hg.globalAlpha = alpha;
   hg.fillStyle = K; hg.beginPath(); hg.moveTo(x - 11, y + h - 2); hg.lineTo(x + 11, y + h - 2); hg.lineTo(x, y + h + 18); hg.fill();
   hg.fillStyle = hot ? '#ff4a3a' : '#fff4c2'; hg.beginPath(); hg.moveTo(x - 7, y + h - 2); hg.lineTo(x + 7, y + h - 2); hg.lineTo(x, y + h + 11); hg.fill();
@@ -1066,6 +1120,14 @@ function renderHUD() {
     txt(hg, bannerLines[1], 195, 338, 11, '#f6c90e', 'center');
     hg.restore();
   }
+  if (unlockT > 0) {                                                   // flashing unlock banner
+    const lit = Math.floor(unlockT * 5) % 2 === 1;
+    rrect(hg, 30, 188, 330, 76, 8); hg.fillStyle = lit ? '#f6c90e' : 'rgba(10,12,24,.92)'; hg.fill();
+    hg.lineWidth = 3; hg.strokeStyle = lit ? '#fff' : '#f6c90e'; hg.stroke();
+    const col = lit ? '#0b0b10' : '#f6c90e', edge = lit ? 'rgba(0,0,0,0)' : '#000';
+    txt(hg, 'NEW VEHICLE', 195, 220, 16, col, 'center', edge);
+    txt(hg, 'UNLOCKED!', 195, 248, 16, col, 'center', edge);
+  }
   for (const f of floaters) txt(hg, f.txt, 364 - f.t * 10, 120 - f.t * 30, 11, '#4ade80', 'right');
 }
 
@@ -1102,19 +1164,38 @@ function layout() {
 }
 addEventListener('resize', layout); layout();
 
+function showSelect() {
+  const box = $('cars'); box.textContent = '';
+  for (const c of VEHICLES) {
+    const open = isOpen(c), b = document.createElement('button'), img = document.createElement('img'), label = document.createElement('span');
+    b.className = 'car' + (c === car ? ' picked' : ''); b.disabled = !open; b.dataset.id = c.id;
+    img.src = c.file || spr.player.toDataURL(); img.alt = c.name;
+    label.textContent = open ? c.name : 'UNLOCKED AT MILE ' + c.mile;
+    b.append(img, label);
+    b.onclick = () => {
+      car = c;
+      try { localStorage.setItem('i5car', c.id); } catch (e) {}
+      startGame();
+    };
+    box.append(b);
+  }
+  $('menu').classList.add('hidden'); $('select').classList.remove('hidden');
+}
 function startGame() {
   resetGame(); holdId = null;
+  if (TEST_MILE !== null) unlocked = TEST_MILE;
   if (TEST_MILE !== null) {
     miles = TEST_MILE; copMi = miles + COP_EVERY_MI;        // no police car left over from the skipped miles
     if (phaseAt(copMi) === 'dawn') copMi = DAWN_END;
   }
   mode = 'play';
-  ['menu', 'over'].forEach(id => $(id).classList.add('hidden'));
+  ['menu', 'select', 'over'].forEach(id => $(id).classList.add('hidden'));
   $('flash').className = ''; $('coffee').classList.remove('hidden');
 }
 function showMenu() { resetGame(); mode = 'menu'; $('over').classList.add('hidden'); $('flash').className = ''; $('menu').classList.remove('hidden'); }
 
-$('startBtn').onclick = startGame;
+$('startBtn').onclick = showSelect;
+$('backBtn').onclick = () => { $('select').classList.add('hidden'); $('menu').classList.remove('hidden'); };
 $('againBtn').onclick = startGame;
 $('menuBtn').onclick = showMenu;
 

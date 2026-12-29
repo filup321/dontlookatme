@@ -1017,15 +1017,15 @@ function renderLighting() {
 
 function dist10(d) { return d > 100 ? Math.round(d / 10) * 10 : Math.round(d / 5) * 5; }
 
-function bubble(x, label, hot, alpha) {
+function bubble(x, label, alpha) {
   const w = 92, h = 50, y = PLAYER_Y + carImage(car).height / 2 + 18, x0 = x - w / 2;   // just below your vehicle
   hg.save(); hg.globalAlpha = alpha;
   hg.fillStyle = K; hg.beginPath(); hg.moveTo(x - 11, y + h - 2); hg.lineTo(x + 11, y + h - 2); hg.lineTo(x, y + h + 18); hg.fill();
-  hg.fillStyle = hot ? '#ff4a3a' : '#fff4c2'; hg.beginPath(); hg.moveTo(x - 7, y + h - 2); hg.lineTo(x + 7, y + h - 2); hg.lineTo(x, y + h + 11); hg.fill();
+  hg.fillStyle = '#fff4c2'; hg.beginPath(); hg.moveTo(x - 7, y + h - 2); hg.lineTo(x + 7, y + h - 2); hg.lineTo(x, y + h + 11); hg.fill();
   rrect(hg, x0, y, w, h, 10); hg.fillStyle = K; hg.fill();
-  rrect(hg, x0 + 3, y + 3, w - 6, h - 6, 8); hg.fillStyle = hot ? '#ff4a3a' : '#fff4c2'; hg.fill();
+  rrect(hg, x0 + 3, y + 3, w - 6, h - 6, 8); hg.fillStyle = '#fff4c2'; hg.fill();
   hg.imageSmoothingEnabled = false; hg.drawImage(spr.fast, x0 + 8, y + 9, 14, 32);
-  txt(hg, label, x0 + 27, y + 30, 10, hot ? '#fff' : '#111', 'left', hot ? '#000' : 'rgba(0,0,0,0)');
+  txt(hg, label, x0 + 27, y + 30, 10, '#111', 'left', 'rgba(0,0,0,0)');
   hg.restore();
 }
 
@@ -1107,9 +1107,8 @@ function renderHUD() {
     if (v.type !== 'fast') continue;
     const rel = P.pos - v.pos;
     if (rel < 0) continue;
-    const hot = Math.abs(Math.round(v.laneTarget) - Math.round(P.laneTarget)) === 0 || Math.abs(v.lane - P.lane) < 0.9;
     const a = clamp((rel - 20) / 6, 0, 1);
-    if (a > 0 && rel < 520) bubble(v.x, dist10(rel) + ' YD', hot && fl, a);
+    if (a > 0 && rel < 520) bubble(v.x, dist10(rel) + ' YD', a);
   }
   // drowsy hint + floaters
   if (drowsy() && Math.floor(t * 2.5) % 2 === 0) txt(hg, 'DROWSY! COFFEE >', 270, 668, 9, '#ff5a4a', 'right');

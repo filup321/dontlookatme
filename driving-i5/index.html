@@ -66,6 +66,17 @@
   .car:disabled img { opacity:.65; }
   .car:disabled span { color:#b4b9cc; }
   .car svg { position:absolute; top:.5em; right:.5em; width:1.6em; height:1.8em; }
+  .car small { font:inherit; font-size:.55em; line-height:1.5; color:#cfd3e6; }
+  .car:disabled small { color:#9298b0; }
+  #mode img { height:12em; max-width:100%; object-fit:contain; image-rendering:pixelated; }
+  #modeDesc { color:var(--yellow); }
+  #modeSwitch { display:flex; align-items:center; gap:1em; margin:1.2em auto .6em; padding:.4em; background:none; border:0;
+    font:inherit; font-size:1.1em; color:#fff; cursor:pointer; }
+  #modeSwitch i { position:relative; width:5em; height:2.4em; background:#3a3f55; border:.2em solid #fff; border-radius:2em; }
+  #modeSwitch i::after { content:''; position:absolute; top:.2em; left:.2em; width:1.6em; height:1.6em; border-radius:50%; background:#fff; transition:left .15s; }
+  #modeSwitch[aria-checked="true"] i { background:#2e8b57; }
+  #modeSwitch[aria-checked="true"] i::after { left:2.8em; }
+  #modeSwitch b { width:3em; text-align:left; font-weight:normal; }
   .row { margin:.9em 0; font-size:.8em; }
   .row label { display:flex; justify-content:space-between; margin-bottom:.4em; }
   .row label b { color:var(--yellow); font-weight:normal; }
@@ -115,6 +126,16 @@
     <h2>SELECT VEHICLE</h2>
     <div id="cars"></div>
     <button id="backBtn" class="btn alt">&larr; BACK</button>
+  </div>
+
+  <div id="mode" class="panel ui hidden">
+    <h2 id="modeName"></h2>
+    <img id="modeImg" alt="">
+    <p id="modeDesc"></p>
+    <p style="margin-top:1.4em">Would you like to turn on this game mode?</p>
+    <button id="modeSwitch" role="switch" aria-checked="false" aria-label="Game mode"><i></i><b>OFF</b></button>
+    <button id="driveBtn" class="btn">DRIVE</button>
+    <button id="modeBack" class="btn alt">&larr; BACK</button>
   </div>
 
   <div id="over" class="panel ui hidden">
@@ -176,6 +197,7 @@ const EASY_LANE_SPEEDS = [[70, 80], [55, 60], [40, 50]];
 const SEMI_SPEED = [40, 60];    // mph for semis (any lane)
 const fastSpeed = m => Math.min(FAST_MAX, FAST_START + FAST_PER_MILE * Math.floor(m));
 function laneBand(lane) {
+  if (M.laneSpeeds) return M.laneSpeeds[lane];
   const k = clamp((miles - EASY_MILES) / EASY_BLEND, 0, 1), e = EASY_LANE_SPEEDS[lane], n = LANE_SPEEDS[lane];
   return [e[0] + (n[0] - e[0]) * k, e[1] + (n[1] - e[1]) * k];
 }
@@ -295,14 +317,31 @@ const spr = {
    PLAYER VEHICLES  (unlocked by the farthest mile ever reached)
    w and len are the crash size; h is the picture's height on screen.
    ================================================================ */
+// mode = the optional rules a vehicle can be driven with (switched on in the menu). desc shows in the menu,
+// tag in the banner at the start of the drive. Mode settings (leave one out to keep the normal rule):
+//   copGapMult  miles between cops x this      noCops      no speed traps
+//   trafficMult cars and semis x this          fastMult    speeders x this
+//   laneSpeeds  mph by lane, from mile 0       mileLimit   seconds allowed for each mile
+//   moto        shoulder + lane-change rules   safeRear    nothing runs into you, cops ignore you
+//   pedalMult   gas and brake strength x this
 const VEHICLES = [
   { id:'silver',      name:'SILVER CAR',  mile:0,  h:80,  w:34, len:8 },
-  { id:'convertible', name:'CONVERTIBLE', mile:6,  h:80,  w:34, len:8,    file:'car-convertible.png' },
-  { id:'black',       name:'BLACK CAR',   mile:8,  h:84,  w:36, len:8.4,  file:'car-black.png' },
-  { id:'f1',          name:'F1 RACER',    mile:11, h:82,  w:38, len:8,    file:'car-f1.png' },
-  { id:'moto',        name:'MOTORCYCLE',  mile:15, h:64,  w:18, len:6,    file:'car-moto.png' },
-  { id:'semi',        name:'SEMI TRUCK',  mile:20, h:176, w:38, len:17.6, file:'car-semi.png' },
+  { id:'convertible', name:'CONVERTIBLE', mile:6,  h:80,  w:34, len:8,    file:'car-convertible.png',
+    desc:'more police, less speeders', tag:'MORE COPS, FEWER SPEEDERS', mode:{ copGapMult:0.6, fastMult:0.5 } },
+  { id:'black',       name:'BLACK CAR',   mile:8,  h:84,  w:36, len:8.4,  file:'car-black.png',
+    desc:'less police, more cars in the way', tag:'FEWER COPS, MORE CARS', mode:{ copGapMult:2, trafficMult:1.4 } },
+  { id:'f1',          name:'F1 RACER',    mile:11, h:82,  w:38, len:8,    file:'car-f1.png',
+    desc:'Timed miles, no cops', tag:'40 SECONDS PER MILE', mode:{ noCops:true, mileLimit:40, laneSpeeds:[[90, 100], [65, 75], [45, 55]] } },
+  { id:'moto',        name:'MOTORCYCLE',  mile:15, h:64,  w:18, len:6,    file:'car-moto.png',
+    desc:'No Police, more cars, motorcycle rules', tag:"DON'T LINGER BESIDE CARS", mode:{ noCops:true, trafficMult:1.4, moto:true } },
+  { id:'semi',        name:'SEMI TRUCK',  mile:20, h:176, w:38, len:17.6, file:'car-semi.png',
+    desc:'no one can hurt you except yourself', tag:'SLOWER GAS AND BRAKES', mode:{ safeRear:true, pedalMult:0.7 } },
 ];
+const YIELD_CHANCE = 0.25;      // motorcycle: share of left-lane cars that pull onto the shoulder for you
+const YIELD_YD = 60;            // ...when you are this close behind them
+const SHOULDER_LANE = -0.78;    // lane position of the left shoulder
+const BESIDE_SECS = 2;          // motorcycle: seconds beside a car before it signals
+const SIGNAL_SECS = 0.7;        // ...and how long it signals before moving into you
 for (const c of VEHICLES) if (c.file) { c.img = new Image(); c.img.src = c.file; }
 // the silver car stands in if a picture hasn't loaded
 const carImage = c => c.img && c.img.complete && c.img.naturalWidth ? c.img : spr.player;
@@ -358,6 +397,8 @@ let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
 try { best = parseFloat(localStorage.getItem('i5best') || '0') || 0; } catch (e) {}
 
 let unlocked = best, car = VEHICLES[0], unlockT = 0;     // unlocked = farthest mile that counts toward vehicles
+let M = {}, modesOn = {}, mileT = 0, mileNo = 0;          // M = rules of the mode being driven ({} = normal)
+try { modesOn = JSON.parse(localStorage.getItem('i5modes')) || {}; } catch (e) {}
 const isOpen = c => TEST_MILE !== null || c.mile <= unlocked;
 try {
   unlocked = Math.max(unlocked, parseFloat(localStorage.getItem('i5unlock') || '0') || 0);
@@ -369,7 +410,7 @@ function newPlayer() { return { lane:1, laneTarget:1, x:laneX(1), pos:0, speed:6
 
 function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
-  police = null; copMi = COP_EVERY_MI; copBag = [];
+  police = null; copMi = COP_EVERY_MI * (M.copGapMult || 1); copBag = []; mileT = 0; mileNo = 0;
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
   acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
   msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
@@ -450,7 +491,7 @@ window.addEventListener('keydown', e => {
   if (mode !== 'play') {
     if (k !== 'enter' || e.target.closest('button, a')) return;     // a focused button handles Enter itself
     e.preventDefault();
-    if (mode === 'menu' && $('select').classList.contains('hidden')) showSelect(); else startGame();
+    if (mode === 'menu' && $('select').classList.contains('hidden') && $('mode').classList.contains('hidden')) showSelect(); else startGame();
     return;
   }
   if (k === 'arrowleft' || k === 'a') steer(-1);
@@ -525,7 +566,8 @@ function spawn(type, forceRel) {
   }
   // Anti-gridlock: don't let any one lane fill up (rolling cap, so jams stay short)
   const tm = trafficMult(miles);
-  const nearMax = NEAR_MAX + (tm >= 1.6 ? 1 : 0), wideMax = (night ? NIGHT_WIDE_MAX : WIDE_MAX) + Math.floor((tm - 1) / 0.75);
+  const extra = M.trafficMult > 1 ? 1 : 0;                  // a busier mode needs room for the extra cars
+  const nearMax = NEAR_MAX + (tm >= 1.6 ? 1 : 0) + extra, wideMax = (night ? NIGHT_WIDE_MAX : WIDE_MAX) + Math.floor((tm - 1) / 0.75) + extra;
   if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= nearMax || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= wideMax)) return false;
   const v = { type, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
     x: laneX(lane), cd: fast ? 0 : semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
@@ -549,7 +591,8 @@ const stopSpeed = d => Math.sqrt(Math.max(0, d) * 2 * 25 / MPH);
 function updNPC(v, dt) {
   v.cd -= dt;
   const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
-  const ghost = P.speed < CRASH_BELOW;          // too slow: traffic doesn't avoid you
+  if (M.moto && motoRules(v, dt, settled)) return;
+  const ghost = P.speed < CRASH_BELOW && !M.safeRear;          // too slow: traffic doesn't avoid you
   let L = leader(v, v.laneTarget, ghost), L2 = leader(v, Math.round(v.lane), ghost);
   if (L2 && (!L || L2.gap < L.gap)) L = L2;
   let tgt = v.desired;
@@ -587,25 +630,64 @@ function updNPC(v, dt) {
   v.speed += clamp(tgt - v.speed, -20 * dt, 3 * dt);
 }
 
+// Motorcycle mode. Returns true when it has taken over this car for the frame.
+function motoRules(v, dt, settled) {
+  const reach = (v.len + P.len) / 2, rel = v.pos - P.pos;
+  if (v.shoulder) {                                    // waiting on the shoulder until you're well past
+    const L = leader(v, v.laneTarget, true), tgt = L && L.gap < 40 ? Math.min(v.desired, L.o.speed + (L.gap - 14) * 0.8) : v.desired;
+    v.speed += clamp(tgt - v.speed, -20 * dt, 3 * dt);
+    if (-rel > reach + 10 && clearLane(v, 0)) { v.shoulder = false; v.laneTarget = 0; v.cd = 2.5; }
+    return true;
+  }
+  if (v.yields === undefined && v.laneTarget === 0 && P.laneTarget === 0 && rel > reach && rel < YIELD_YD) {
+    v.yields = Math.random() < YIELD_CHANCE;
+    if (v.yields) { v.shoulder = true; v.laneTarget = SHOULDER_LANE; v.warn = 0; return true; }
+  }
+  if (v.attacking) {                                   // committed: holds its speed while it moves over
+    if (!settled) return true;
+    v.attacking = false;
+  }
+  const beside = settled && Math.abs(Math.abs(v.lane - P.lane) - 1) < 0.25 && Math.abs(rel) < reach;
+  v.besideT = beside ? (v.besideT || 0) + dt : 0;
+  v.warn = v.besideT >= BESIDE_SECS ? Math.sign(P.lane - v.lane) : 0;
+  if (v.besideT >= BESIDE_SECS + SIGNAL_SECS) {
+    v.laneTarget = Math.round(P.lane); v.cd = 3; v.besideT = 0; v.warn = 0; v.attacking = true;
+    return true;
+  }
+  return false;
+}
+
+// Semi mode: a car starting to move into you goes back, and nothing coming from behind can reach you
+function protectPlayer(v) {
+  const reach = (v.len + P.len) / 2;
+  const moving = Math.abs(v.laneTarget - v.lane) > 0.02;
+  if (moving && Math.abs(v.laneTarget - P.laneTarget) < 0.75 && Math.abs(v.lane - P.lane) > 0.4 && Math.abs(v.pos - P.pos) < reach + 2) {
+    v.laneTarget = v.laneTarget > v.lane ? Math.floor(v.lane) : Math.ceil(v.lane); v.cd = 2.5;
+  }
+  if (v.behind && Math.abs(v.lane - P.lane) < 0.75 && P.pos - v.pos < reach) { v.pos = P.pos - reach; v.speed = Math.min(v.speed, P.speed); }
+  v.behind = P.pos - v.pos >= reach - 0.01;            // wholly behind your tail
+}
+
 // Speeders: dodge traffic and accidents, but never the player. If you're in their lane, they hit you.
 // They pick the adjacent lane with the most open road and then hold it for FAST_LANE_CD seconds (no weaving).
 function updFast(v, dt) {
   v.desired = fastSpeed(miles);
   v.cd -= dt;
   const lane = Math.round(v.laneTarget), pl = Math.round(P.laneTarget);
-  const L = leader(v, lane, true);
+  const skip = !M.safeRear;                             // only a semi counts as something to avoid
+  const L = leader(v, lane, skip);
   let tgt = v.desired;
   if (L) {
     // Player sits between us and that vehicle in this lane? Then keep charging.
     const pGap = P.pos - v.pos - (P.len + v.len) / 2;
-    const chasing = overlapLane({ lane, laneTarget: lane }, P) && pGap > -2 && pGap < L.gap;
+    const chasing = skip && overlapLane({ lane, laneTarget: lane }, P) && pGap > -2 && pGap < L.gap;
     const isAcc = L.o.type === 'accident';
     const look = isAcc ? 160 : v.speed > 100 ? 100 : 45;
     if (!chasing && L.gap < look && L.o.speed < v.speed) {
       let moved = false;
       const settled = Math.abs(v.lane - v.laneTarget) < 0.02;
       if (v.cd <= 0 && settled && (!isAcc || L.gap < 90)) {
-        const openRoad = l => { const Ln = leader(v, l, true); return Ln ? Ln.gap : 1e9; };
+        const openRoad = l => { const Ln = leader(v, l, skip); return Ln ? Ln.gap : 1e9; };
         const opts = [lane - 1, lane + 1]
           .filter(l => l >= 0 && l <= 2 && !accBlocks(v, l) && clearLane(v, l, 10, 5, 0.4))
           .map(l => ({ l, g: openRoad(l) }))
@@ -673,7 +755,7 @@ function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 function end(msg, busted) {
   if (mode !== 'play') return;
   mode = 'over'; overReason = msg; shake = busted ? 0 : 0.5;
-  if (TEST_MILE === null && miles > best) { best = miles; try { localStorage.setItem('i5best', String(best)); } catch (e) {} }
+  if (TEST_MILE === null && !M.on && miles > best) { best = miles; try { localStorage.setItem('i5best', String(best)); } catch (e) {} }
   $('coffee').classList.add('hidden'); $('blur').style.display = 'none';
   const f = $('flash');
   if (busted) { f.className = 'on'; }
@@ -685,8 +767,8 @@ function end(msg, busted) {
     $('overMiles').textContent = miles.toFixed(1);
     $('overBest').textContent = 'BEST ' + best.toFixed(1) + ' MI';
     $('over').classList.remove('hidden');
-    if (TEST_MILE === null) submitRun();
-    else { $('lbStatus').textContent = 'TEST MODE: score not saved'; $('shareBtn').classList.add('hidden'); $('nameRow').classList.add('hidden'); }
+    if (TEST_MILE === null && !M.on) submitRun();
+    else { $('lbStatus').textContent = TEST_MILE !== null ? 'TEST MODE: score not saved' : 'GAME MODE ON: score not posted'; $('shareBtn').classList.add('hidden'); $('nameRow').classList.add('hidden'); }
   }, busted ? 900 : 800);
 }
 
@@ -723,7 +805,8 @@ async function submitRun() {
 
 // Miles from the cop at `from` to the next one. Past COP_RANDOM_AFTER the gaps come from a shuffled
 // "bag": each of COP_GAPS is used once, in random order, then the bag refills.
-function copGap(from) {
+function copGap(from) { return baseCopGap(from) * (M.copGapMult || 1); }
+function baseCopGap(from) {
   if (phaseAt(from) === 'night') return NIGHT_COP_GAP;
   if (from + COP_EVERY_MI <= COP_RANDOM_AFTER) return COP_EVERY_MI;
   if (!copBag.length) copBag = COP_GAPS.slice();
@@ -744,8 +827,9 @@ function update(dt) {
   coffeeCd = Math.max(0, coffeeCd - dt);
 
   // player
-  if (effBrake) P.speed -= COAST_DECEL * (effHard ? HARD_BRAKE_MULT : BRAKE_MULT) * dt;                       // braking beats gas
-  else if (effHold) P.speed += Math.max(0.6, 9 * (1 - Math.pow(P.speed / TOP_SPEED, 8))) * dm * dt;
+  const pm = M.pedalMult || 1;
+  if (effBrake) P.speed -= COAST_DECEL * (effHard ? HARD_BRAKE_MULT : BRAKE_MULT) * pm * dt;                  // braking beats gas
+  else if (effHold) P.speed += Math.max(0.6, 9 * (1 - Math.pow(P.speed / TOP_SPEED, 8))) * dm * pm * dt;
   else P.speed -= COAST_DECEL * dt;
   P.speed = clamp(P.speed, 15, TOP_SPEED);
   const step = dt / (0.26 / dm);
@@ -755,6 +839,11 @@ function update(dt) {
   P.x = laneX(P.lane);
   P.pos += P.speed * MPH * dt;
   miles += P.speed * dt / 3600;
+  if (M.mileLimit) {                                   // F1: each mile has its own clock
+    mileT += dt;
+    if (Math.floor(miles) > mileNo) { mileNo = Math.floor(miles); mileT = 0; }
+    else if (mileT > M.mileLimit) return end('Too slow: that mile took more than ' + M.mileLimit + ' seconds.');
+  }
   for (const c of VEHICLES) {
     if (c.mile <= unlocked || miles < c.mile) continue;
     unlocked = c.mile; unlockT = UNLOCK_SECS;
@@ -764,7 +853,9 @@ function update(dt) {
   // spawning
   const nightMult = ph === 'night' ? 2 : 1, maxFast = ph === 'night' ? 3 : 2;   // night: 2x semis and speeders
   const tm = trafficMult(miles), quiet = ph === 'dawn' ? DAWN_TRAFFIC : 1;
-  acc.semi += cfg.semi * nightMult * quiet * tm / 60 * dt; acc.car += cfg.car * quiet * tm / 60 * dt; acc.fast += cfg.fast * nightMult * quiet / 60 * dt;
+  const busy = M.trafficMult || 1;
+  acc.semi += cfg.semi * nightMult * quiet * tm * busy / 60 * dt; acc.car += cfg.car * quiet * tm * busy / 60 * dt;
+  acc.fast += cfg.fast * nightMult * quiet * (M.fastMult || 1) / 60 * dt;
   for (const type of ['semi', 'car', 'fast']) {
     if (acc[type] >= 1) {
       if (type === 'fast') {
@@ -782,10 +873,11 @@ function update(dt) {
       const b = v.lane;
       v.lane += clamp(v.laneTarget - v.lane, -dt / 1.1, dt / 1.1);
       v.tilt = clamp((v.lane - b) / dt * 0.06, -0.12, 0.12);
-      v.x = laneX(v.lane);
+      v.x = laneX(v.lane) + (v.warn || 0) * 6;        // a signalling car drifts toward you
     }
     v.pos += v.speed * MPH * dt;
     if (v.type === 'fast') keepSpeederOut(v);
+    if (M.safeRear && v.type !== 'police' && v.type !== 'accident') protectPlayer(v);
   }
   // After ACC_MILES, a speeder crashes the moment it leaves the top of the screen, ACC_AHEAD yards further up the road
   if (miles >= ACC_MILES) {
@@ -808,21 +900,22 @@ function update(dt) {
       if (v.type === 'accident') return end('You plowed into the accident.');
       const sameLane = Math.abs(v.lane - P.lane) < 0.45;
       const name = v.type === 'semi' ? 'a semi truck' : 'a car';
-      if (!sameLane) return end('You sideswiped ' + name + '.');
+      if (v.attacking) return end((v.type === 'semi' ? 'A semi' : 'A car') + ' changed lanes into you.');
+      if (!sameLane || (M.safeRear && v.pos < P.pos)) return end('You sideswiped ' + name + '.');
       if (v.pos < P.pos) return end(v.type === 'fast' ? 'A speeding car rear-ended you.' : 'You got rear-ended.');
       return end('You rear-ended ' + name + '.');
     }
   }
 
   // speed traps: cops on the shoulder, spaced by copGap()
-  if (!police && (copMi - miles) * 1760 <= COP_SPAWN_YD) {
+  if (!M.noCops && !police && (copMi - miles) * 1760 <= COP_SPAWN_YD) {
     police = { type:'police', pos:P.pos + (copMi - miles) * 1760, speed:0, x:POLICE_X, len:8, w:34, lane:3, laneTarget:3 };
     vehicles.push(police);
     do copMi += copGap(copMi); while (phaseAt(copMi) === 'dawn');      // no cops at dawn
   }
   if (police && !police.passed && police.pos < P.pos) {
     police.passed = true;
-    if (P.speed > SPEEDING) return end('The cop clocked you at ' + Math.round(P.speed) + ' mph.', true);
+    if (P.speed > SPEEDING && !M.safeRear) return end('The cop clocked you at ' + Math.round(P.speed) + ' mph.', true);
   }
 
   if (bannerT > 0) bannerT -= dt;
@@ -862,6 +955,10 @@ function drawVehicle(v, isPlayer) {
   if (isPlayer && effBrake) { sg.fillStyle = effHard ? 'rgba(255,40,30,.6)' : 'rgba(255,40,30,.35)'; sg.fillRect(-20, img.height / 2 - 6, 40, 22); }
   const imgToDraw = v.type === 'police' ? spr.police : img;
   sg.drawImage(imgToDraw, -imgToDraw.width / 2, -imgToDraw.height / 2);
+  if (v.warn && Math.floor(t * 8) % 2 === 0) {                    // turn signal on the side it's about to move to
+    sg.fillStyle = '#ffa51a'; const bx = v.warn * (imgToDraw.width / 2 - 3) - 5;
+    for (const by of [-imgToDraw.height / 2 + 2, imgToDraw.height / 2 - 12]) sg.fillRect(bx, by, 10, 10);
+  }
   if (v.type === 'police') {                                      // light bar
     const a = Math.floor(t * 6) % 2;
     sg.fillStyle = a ? '#ff2a2a' : '#2a5bff'; sg.fillRect(-14, -4, 12, 6);
@@ -1071,7 +1168,12 @@ function renderHUD() {
   hg.fillStyle = over ? '#ff3a2a' : '#4ade80'; hg.fillRect(308, 58, 60 * (P.speed / TOP_SPEED), 5);
 
   if (effBrake) txt(hg, effHard ? 'HARD BRAKE' : 'BRAKING', 368, 90, 9, '#ff5a4a', 'right');
-  if (P.speed < CRASH_BELOW && Math.floor(t * 3) % 2 === 0) txt(hg, 'TOO SLOW!', 10, 86, 9, '#ff5a4a');
+  if (M.mileLimit) {                                                   // F1 mile clock
+    const left = Math.max(0, Math.ceil(M.mileLimit - mileT));
+    rrect(hg, 8, 72, 150, 30, 6); hg.fillStyle = 'rgba(10,12,20,.78)'; hg.fill();
+    txt(hg, 'TIME ' + left + 'S', 18, 93, 12, left <= 10 ? '#ff5a4a' : '#fff');
+  }
+  if (P.speed < CRASH_BELOW && !M.safeRear && Math.floor(t * 3) % 2 === 0) txt(hg, 'TOO SLOW!', 10, M.mileLimit ? 120 : 86, 9, '#ff5a4a');
 
   // speed limit sign (above the sleep meter)
   rrect(hg, 376, 78, 40, 56, 5); hg.fillStyle = '#fff'; hg.fill();
@@ -1173,38 +1275,56 @@ function showSelect() {
     img.src = c.file || spr.player.toDataURL(); img.alt = c.name;
     label.textContent = open ? c.name : 'UNLOCKED AT MILE ' + c.mile;
     b.append(img, label);
+    if (c.desc) { const d = document.createElement('small'); d.textContent = c.desc; b.append(d); }
     if (!open) b.insertAdjacentHTML('beforeend', LOCK_ICON);
     b.onclick = () => {
       car = c;
       try { localStorage.setItem('i5car', c.id); } catch (e) {}
-      startGame();
+      if (c.mode) showMode(); else startGame();
     };
     box.append(b);
   }
   $('menu').classList.add('hidden'); $('select').classList.remove('hidden');
 }
+function paintSwitch() {
+  const on = !!modesOn[car.id], sw = $('modeSwitch');
+  sw.setAttribute('aria-checked', String(on)); sw.querySelector('b').textContent = on ? 'ON' : 'OFF';
+}
+function showMode() {
+  $('modeName').textContent = car.name; $('modeImg').src = car.file; $('modeImg').alt = car.name; $('modeDesc').textContent = car.desc;
+  paintSwitch();
+  $('select').classList.add('hidden'); $('mode').classList.remove('hidden');
+}
 function startGame() {
+  M = car.mode && modesOn[car.id] ? { ...car.mode, on:true } : {};
   resetGame(); holdId = null;
   if (TEST_MILE !== null) unlocked = TEST_MILE;
   if (TEST_MILE !== null) {
-    miles = TEST_MILE; copMi = miles + COP_EVERY_MI;        // no police car left over from the skipped miles
+    miles = TEST_MILE; mileNo = Math.floor(miles); copMi = miles + COP_EVERY_MI * (M.copGapMult || 1);   // no police car left over from the skipped miles
     if (phaseAt(copMi) === 'dawn') copMi = DAWN_END;
   }
   mode = 'play';
-  ['menu', 'select', 'over'].forEach(id => $(id).classList.add('hidden'));
+  ['menu', 'select', 'mode', 'over'].forEach(id => $(id).classList.add('hidden'));
   $('flash').className = ''; $('coffee').classList.remove('hidden');
+  if (M.on) banner([car.name + ' MODE', car.tag]);
 }
-function showMenu() { resetGame(); mode = 'menu'; $('over').classList.add('hidden'); $('flash').className = ''; $('menu').classList.remove('hidden'); }
+function showMenu() { M = {}; resetGame(); mode = 'menu'; $('over').classList.add('hidden'); $('flash').className = ''; $('menu').classList.remove('hidden'); }
 
 $('startBtn').onclick = showSelect;
 $('backBtn').onclick = () => { $('select').classList.add('hidden'); $('menu').classList.remove('hidden'); };
 $('againBtn').onclick = startGame;
+$('driveBtn').onclick = startGame;
+$('modeBack').onclick = () => { $('mode').classList.add('hidden'); showSelect(); };
+$('modeSwitch').onclick = () => {
+  modesOn[car.id] = !modesOn[car.id]; paintSwitch();
+  try { localStorage.setItem('i5modes', JSON.stringify(modesOn)); } catch (e) {}
+};
 $('menuBtn').onclick = showMenu;
 
 
 requestAnimationFrame(frame);
 
-window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, police, copMi, accident }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, phaseAt, lightAt, drinkCoffee };
+window.__i5 = { get state() { return { mode, P, vehicles, sleep, miles, police, copMi, accident, M, mileT, overReason }; }, set sleep(v) { sleep = v; }, set miles(v) { miles = v; }, makeAccident, spawn, end, update, setSpeed(v){ P.speed = v; }, startGame, cfg, phaseAt, lightAt, drinkCoffee };
 })();
 </script>
 </body>

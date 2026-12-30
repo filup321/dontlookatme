@@ -70,6 +70,7 @@
   .car:disabled small { color:#9298b0; }
   #mode img { height:12em; max-width:100%; object-fit:contain; image-rendering:pixelated; }
   #modeDesc { color:var(--yellow); }
+  #modeNote { font-size:.65em; color:#ff8a7a; margin:.6em 0; }
   #modeSwitch { display:flex; align-items:center; gap:1em; margin:1.2em auto .6em; padding:.4em; background:none; border:0;
     font:inherit; font-size:1.1em; color:#fff; cursor:pointer; }
   #modeSwitch i { position:relative; width:5em; height:2.4em; background:#3a3f55; border:.2em solid #fff; border-radius:2em; }
@@ -134,6 +135,7 @@
     <p id="modeDesc"></p>
     <p style="margin-top:1.4em">Would you like to turn on this game mode?</p>
     <button id="modeSwitch" role="switch" aria-checked="false" aria-label="Game mode"><i></i><b>OFF</b></button>
+    <p id="modeNote" class="hidden">Vehicle Game Modes do not count towards Leaderboard</p>
     <button id="driveBtn" class="btn">DRIVE</button>
     <button id="modeBack" class="btn alt">&larr; BACK</button>
   </div>
@@ -324,14 +326,16 @@ const spr = {
 //   laneSpeeds  mph by lane, from mile 0       mileLimit   seconds allowed for each mile
 //   moto        shoulder + lane-change rules   safeRear    nothing runs into you, cops ignore you
 //   pedalMult   gas and brake strength x this
+//   aheadYd     yards ahead where slower traffic appears
+//   spawnGap    clear yards needed to add a car to a lane
 const VEHICLES = [
   { id:'silver',      name:'SILVER CAR',  mile:0,  h:80,  w:34, len:8 },
   { id:'convertible', name:'CONVERTIBLE', mile:6,  h:80,  w:34, len:8,    file:'car-convertible.png',
-    desc:'more police, less speeders', tag:'MORE COPS, FEWER SPEEDERS', mode:{ copGapMult:0.6, fastMult:0.5 } },
+    desc:'more police, less speeders', tag:'MORE COPS, FEWER SPEEDERS', mode:{ copGapMult:0.4, fastMult:0.5, trafficMult:1.4 } },
   { id:'black',       name:'BLACK CAR',   mile:8,  h:84,  w:36, len:8.4,  file:'car-black.png',
     desc:'less police, more cars in the way', tag:'FEWER COPS, MORE CARS', mode:{ copGapMult:2, trafficMult:1.4 } },
   { id:'f1',          name:'F1 RACER',    mile:11, h:82,  w:38, len:8,    file:'car-f1.png',
-    desc:'Timed miles, no cops', tag:'40 SECONDS PER MILE', mode:{ noCops:true, mileLimit:40, laneSpeeds:[[90, 100], [65, 75], [45, 55]] } },
+    desc:'Timed miles, no cops', tag:'40 SECONDS PER MILE', mode:{ noCops:true, fastMult:0, trafficMult:2.5, aheadYd:[60, 120], spawnGap:26, mileLimit:40, laneSpeeds:[[90, 100], [65, 75], [45, 55]] } },
   { id:'moto',        name:'MOTORCYCLE',  mile:15, h:64,  w:18, len:6,    file:'car-moto.png',
     desc:'No Police, more cars, motorcycle rules', tag:"DON'T LINGER BESIDE CARS", mode:{ noCops:true, trafficMult:1.4, moto:true } },
   { id:'semi',        name:'SEMI TRUCK',  mile:20, h:176, w:38, len:17.6, file:'car-semi.png',
@@ -558,11 +562,11 @@ function spawn(type, forceRel) {
   let rel;
   if (fast) rel = -rnd(FAST_SPAWN_YD, FAST_SPAWN_YD + 20);
   else if (forceRel != null) rel = forceRel;
-  else rel = desired > P.speed + 3 ? -rnd(38, 60) : rnd(90, 150);   // faster traffic comes up from behind
+  else rel = desired > P.speed + 3 ? -rnd(38, 60) : rnd(...(M.aheadYd || [90, 150]));   // faster traffic comes up from behind
   const pos = P.pos + rel;
   for (const o of vehicles) {
     if (o.type === 'police') continue;
-    if (Math.abs(o.laneTarget - lane) < 0.7 && Math.abs(o.pos - pos) < (o.len + len) / 2 + (fast ? 25 : MIN_SPAWN_GAP)) return false;
+    if (Math.abs(o.laneTarget - lane) < 0.7 && Math.abs(o.pos - pos) < (o.len + len) / 2 + (fast ? 25 : M.spawnGap || MIN_SPAWN_GAP)) return false;
   }
   // Anti-gridlock: don't let any one lane fill up (rolling cap, so jams stay short)
   const tm = trafficMult(miles);
@@ -768,7 +772,11 @@ function end(msg, busted) {
     $('overBest').textContent = 'BEST ' + best.toFixed(1) + ' MI';
     $('over').classList.remove('hidden');
     if (TEST_MILE === null && !M.on) submitRun();
-    else { $('lbStatus').textContent = TEST_MILE !== null ? 'TEST MODE: score not saved' : 'GAME MODE ON: score not posted'; $('shareBtn').classList.add('hidden'); $('nameRow').classList.add('hidden'); }
+    else {
+      $('nameRow').classList.add('hidden');
+      if (TEST_MILE !== null) { $('lbStatus').textContent = 'TEST MODE: score not saved'; $('shareBtn').classList.add('hidden'); }
+      else { $('lbStatus').textContent = 'GAME MODE ON: score not posted'; offerShare(Math.floor(miles)); }
+    }
   }, busted ? 900 : 800);
 }
 
@@ -783,10 +791,15 @@ $('shareBtn').onclick = async () => {
   try { await navigator.clipboard.writeText(full); btn.textContent = 'COPIED TO CLIPBOARD!'; setTimeout(() => { btn.textContent = 'SHARE YOUR SCORE'; }, 2000); }
   catch (e) { window.prompt('Copy this to share your score:', full); }
 };
+// Shows the share button for a run of m whole miles (none under 1 mile)
+function offerShare(m) {
+  const sb = $('shareBtn'); sb.textContent = 'SHARE YOUR SCORE'; sb.classList.toggle('hidden', m <= 0);
+  const how = M.on ? ' in ' + car.name + ' game mode' : ' without crashing or getting pulled over';
+  shareText = 'I just drove ' + m + ' mile' + (m === 1 ? '' : 's') + ' on the I5' + how + '. Can you beat it?';
+}
 async function submitRun() {
   const m = Math.floor(miles), st = $('lbStatus'), row = $('nameRow');
-  const sb = $('shareBtn'); sb.textContent = 'SHARE YOUR SCORE'; sb.classList.toggle('hidden', m <= 0);
-  shareText = 'I just drove ' + m + ' mile' + (m === 1 ? '' : 's') + ' on the I5 without crashing or getting pulled over. Can you beat it?';
+  offerShare(m);
   st.textContent = ''; row.classList.add('hidden');
   if (m <= 0) { st.textContent = 'Drive at least 1 mile to post a score.'; return; }
   let name = Leaderboard.getName();
@@ -1289,6 +1302,7 @@ function showSelect() {
 function paintSwitch() {
   const on = !!modesOn[car.id], sw = $('modeSwitch');
   sw.setAttribute('aria-checked', String(on)); sw.querySelector('b').textContent = on ? 'ON' : 'OFF';
+  $('modeNote').classList.toggle('hidden', !on);
 }
 function showMode() {
   $('modeName').textContent = car.name; $('modeImg').src = car.file; $('modeImg').alt = car.name; $('modeDesc').textContent = car.desc;

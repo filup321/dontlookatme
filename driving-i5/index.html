@@ -323,6 +323,11 @@ function semiSprite(cab, cabHi, trailer, seam) {   // 25 x 88 art-pixels
   return c;
 }
 
+// special trucks in traffic: this share of all trucks each (the rest are regular semis)
+const RIG_SHARE = 0.1;
+const RIG_ART = { pipe: new Image(), gas: new Image() };
+for (const k in RIG_ART) RIG_ART[k].src = 'car-' + k + '.png';
+
 const CAR_COLORS = [
   { body:'#c0302e', hi:'#e56a5f', lo:'#7a1c1b' }, { body:'#2f58b8', hi:'#6d93e0', lo:'#1b3578' },
   { body:'#e4e4ea', hi:'#ffffff', lo:'#9a9aa6' }, { body:'#3a3a44', hi:'#6a6a78', lo:'#1d1d24' },
@@ -491,6 +496,7 @@ sg.imageSmoothingEnabled = false;
 let mode = 'menu';              // menu | play | over
 let t = 0;                      // clock (s)
 let P, vehicles, sleep, miles, coffeeCd, police, copMi, copBag;
+let blast = null;                                // gas tanker explosion
 let queue, lastAt, effHold, effBrake, holdSrc, acc, shake, overReason, best = 0, scale = 1, floaters, accident;
 let puddles, puddlePlan, msgRain;
 let msgDusk, msgNight, bannerLines, bannerT, sleepDusk, sleepNight, effHard;
@@ -512,7 +518,7 @@ function resetGame() {
   P = newPlayer(); vehicles = []; sleep = 100; miles = 0; coffeeCd = 0;
   police = null; copMi = COP_EVERY_MI * (M.copGapMult || 1); copBag = []; mileT = 0; mileNo = 0;
   queue = []; lastAt = 0; effHold = false; effBrake = false; holdSrc = { ptr:false, key:false, brakeP:false, brakeK:false, hardP:false };
-  acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null;
+  acc = { semi:0, car:0, fast:0 }; shake = 0; floaters = []; accident = null; blast = null;
   msgDusk = false; msgNight = false; bannerLines = null; bannerT = 0; sleepDusk = false; sleepNight = false; effHard = false;
   unlockT = 0; msgRain = false; puddles = []; puddlePlan = planPuddles();
   for (let i = 0; i < 6; i++) spawn(i < 2 ? 'semi' : 'car', rnd(30, 150));
@@ -670,9 +676,12 @@ function spawn(type, forceRel) {
   const extra = M.trafficMult > 1 ? 1 : 0;                  // a busier mode needs room for the extra cars
   const nearMax = NEAR_MAX + (tm >= 1.6 ? 1 : 0) + extra, wideMax = (night ? NIGHT_WIDE_MAX : WIDE_MAX) + Math.floor((tm - 1) / 0.75) + extra;
   if (!fast && (laneCount(lane, NEAR_WIN[0], NEAR_WIN[1]) >= nearMax || laneCount(lane, WIDE_WIN[0], WIDE_WIN[1]) >= wideMax)) return false;
-  const v = { type, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
+  const roll = semi ? Math.random() : 1;
+  let kind = roll < RIG_SHARE ? 'pipe' : roll < RIG_SHARE * 2 ? 'gas' : null;
+  if (kind && !RIG_ART[kind].naturalWidth) kind = null;      // picture not loaded yet: a regular semi
+  const v = { type, kind, lane, laneTarget: lane, home: semi ? 2 : lane, pos, speed: desired, desired, len, w: semi ? 38 : 34,
     x: laneX(lane), cd: fast ? 0 : semi && lane === 1 ? rnd(3, 8) : rnd(0, 2), tilt: 0,
-    spr: fast ? spr.fast : semi ? pick(spr.semis) : pick(spr.cars) };
+    spr: fast ? spr.fast : kind ? RIG_ART[kind] : semi ? pick(spr.semis) : pick(spr.cars) };
   vehicles.push(v);
   return true;
 }
@@ -864,6 +873,60 @@ function makeAccident(fromCar) {
 }
 
 /* ================================================================
+   GAS TANKER EXPLOSION  (chunky pixel fireball, drawn on a small canvas and scaled up)
+   ================================================================ */
+const BLAST_MS = 2200;          // how long the explosion plays before GAME OVER
+const BLAST_PX = 4;             // size of one explosion pixel
+const blastCv = document.createElement('canvas'); blastCv.width = W / BLAST_PX; blastCv.height = H / BLAST_PX;
+function explode(truck) {
+  const puffs = [], layer = (n, spread, rMin, rMax, cols) => {
+    for (let i = 0; i < n; i++) puffs.push({ a: rnd(0, 7), d: Math.sqrt(Math.random()) * spread, r: rnd(rMin, rMax), c: pick(cols), ph: rnd(0, 7) });
+  };
+  layer(34, 128, 20, 36, ['#2b2627', '#423a39', '#575050']);     // smoke
+  layer(30, 100, 18, 32, ['#8e1c0c', '#c4310c', '#e4480e']);     // red fire
+  layer(26, 74, 16, 28, ['#ff7a12', '#ff9a1c']);                 // orange
+  layer(18, 46, 12, 24, ['#ffc22e', '#ffd84a']);                 // yellow
+  layer(7, 18, 10, 18, ['#fff2a8', '#fffbe0']);                  // white-hot core
+  const bits = [];
+  for (let i = 0; i < 80; i++) bits.push({ a: rnd(0, 7), v: rnd(90, 290), s: i < 22 ? 8 : 4,
+    c: i < 22 ? pick(['#111', '#2a2422', '#8f929b']) : pick(['#ff7a12', '#ffd84a', '#c4310c']) });
+  blast = { x: truck.x, pos: truck.pos, t: t, puffs, bits };
+  truck.spr = wreckSprite(truck.spr, 0.6);
+}
+function disc(g, x, y, r, col) {          // a circle built from whole pixel rows
+  g.fillStyle = col;
+  for (let dy = -Math.round(r); dy <= r; dy++) {
+    const half = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy)));
+    g.fillRect(Math.round(x) - half, Math.round(y) + dy, half * 2, 1);
+  }
+}
+function drawBlast() {
+  const age = t - blast.t, x = blast.x, y = sy(blast);
+  const grow = 1 - Math.pow(1 - Math.min(1, age / 0.8), 3), k = 0.25 + 0.75 * grow;
+  // orange light on the road
+  sg.save(); sg.globalCompositeOperation = 'lighter';
+  const gl = sg.createRadialGradient(x, y, 10, x, y, 280 * k);
+  gl.addColorStop(0, 'rgba(255,140,30,.55)'); gl.addColorStop(1, 'rgba(255,90,0,0)');
+  sg.fillStyle = gl; sg.fillRect(0, 0, W, H); sg.restore();
+
+  const g = blastCv.getContext('2d');
+  g.clearRect(0, 0, blastCv.width, blastCv.height);
+  for (const p of blast.puffs) {
+    const d = p.d * k + Math.sin(t * 9 + p.ph) * 3 + age * 5;
+    disc(g, (x + Math.cos(p.a) * d) / BLAST_PX, (y + Math.sin(p.a) * d - age * 14) / BLAST_PX,
+      p.r * k * (1 + 0.08 * Math.sin(t * 13 + p.ph)) / BLAST_PX, p.c);
+  }
+  if (age < 0.12) disc(g, x / BLAST_PX, y / BLAST_PX, (60 + age * 600) / BLAST_PX, '#fffbe0');
+  const out = (1 - Math.exp(-age * 2.2)) / 2.2;                 // sparks and debris fly out, then slow down
+  for (const b of blast.bits) {
+    const d = 30 + b.v * out * 1.6;
+    g.fillStyle = b.c;
+    g.fillRect(Math.round((x + Math.cos(b.a) * d) / BLAST_PX), Math.round((y + Math.sin(b.a) * d) / BLAST_PX), b.s / BLAST_PX, b.s / BLAST_PX);
+  }
+  sg.save(); sg.imageSmoothingEnabled = false; sg.drawImage(blastCv, 0, 0, W, H); sg.restore();
+}
+
+/* ================================================================
    GAME LOOP
    ================================================================ */
 const BANNER_SECS = 4;
@@ -872,7 +935,7 @@ function banner(lines) { bannerLines = lines; bannerT = BANNER_SECS; }
 
 function end(msg, busted) {
   if (mode !== 'play') return;
-  mode = 'over'; overReason = msg; shake = busted ? 0 : 0.5;
+  mode = 'over'; overReason = msg; shake = busted ? 0 : blast ? 1.3 : 0.5;
   if (TEST_MILE === null && !M.on && miles > best) { best = miles; try { localStorage.setItem('i5best', String(best)); } catch (e) {} }
   $('coffee').classList.add('hidden'); $('blur').style.display = 'none';
   const f = $('flash');
@@ -891,7 +954,7 @@ function end(msg, busted) {
       if (TEST_MILE !== null) { $('lbStatus').textContent = 'TEST MODE: score not saved'; $('shareBtn').classList.add('hidden'); }
       else { $('lbStatus').textContent = 'GAME MODE ON: score not posted'; offerShare(Math.floor(miles)); }
     }
-  }, busted ? 900 : 800);
+  }, blast ? BLAST_MS : busted ? 900 : 800);
 }
 
 let shareText = '';
@@ -1031,6 +1094,7 @@ function update(dt) {
       if (v.attacking) return end((v.type === 'semi' ? 'A semi' : 'A car') + ' changed lanes into you.');
       if (!sameLane || (M.safeRear && v.pos < P.pos)) return end('You sideswiped ' + name + '.');
       if (v.pos < P.pos) return end(v.type === 'fast' ? 'A speeding car rear-ended you.' : 'You got rear-ended.');
+      if (v.kind === 'gas') { explode(v); return end('You rear-ended a gas tanker.'); }
       return end('You rear-ended ' + name + '.');
     }
   }
@@ -1176,6 +1240,7 @@ function renderScene() {
   for (const v of list) if (v.type === 'accident') drawAccident(v); else drawVehicle(v, false);
   drawVehicle(P, true);
   renderLighting();
+  if (blast) drawBlast();
   if (rain > 0.002) drawDrops(rain);
   sg.restore();
 }
@@ -1356,11 +1421,12 @@ function renderHUD() {
   }
 
   // fast cars: distance bubbles
-  for (const v of vehicles) {
-    if (v.type !== 'fast') continue;
-    const rel = P.pos - v.pos;
-    if (rel < 0) continue;
-    const a = clamp((rel - 20) / 6, 0, 1);
+  // one bubble per lane, always for the nearest speeder in it
+  const near = [];
+  for (const v of vehicles.filter(v => v.type === 'fast' && v.pos <= P.pos).sort((a, b) => b.pos - a.pos))
+    if (!near.some(n => Math.abs(n.x - v.x) < LANE_W * 0.6)) near.push(v);
+  for (const v of near.reverse()) {                  // nearest drawn last, on top
+    const rel = P.pos - v.pos, a = clamp((rel - 20) / 6, 0, 1);
     if (a > 0 && rel < 520) bubble(v.x, dist10(rel) + ' YD', a);
   }
   // rain: a braking car that is still low or off screen behind you
